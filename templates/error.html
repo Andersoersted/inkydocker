@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Error · InkyDocker</title>
+  <link href="{{ url_for('static', filename='vendor/bootstrap/bootstrap.min.css') }}" rel="stylesheet">
+</head>
+<body class="d-flex align-items-center justify-content-center min-vh-100 bg-light">
+  <div class="text-center p-4" style="max-width: 480px">
+    <h1 class="h4 mb-3">Something went wrong</h1>
+    <p class="text-muted">{{ message }}</p>
+    <a class="btn btn-primary" href="{{ url_for('pages.gallery') }}">Back to InkyDocker</a>
+  </div>
+</body>
+</html>

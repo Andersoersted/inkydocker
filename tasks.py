@@ -1,735 +1,93 @@
+"""
+Background tasks, executed by the Celery worker.
+"""
+import logging
 import os
-import datetime
-import subprocess
-import time
-import uuid
 
 from flask import current_app
-from PIL import Image
-from utils.init import setup_multiprocessing
 
-# Suppress warnings
-import warnings
-warnings.filterwarnings("ignore", category=FutureWarning)
-warnings.filterwarnings("ignore", category=DeprecationWarning)
+from celery_app import celery
+from models import ImageDB, UserConfig, db
 
-import torch
-# Configure logging with minimal output
-import logging
-logging.basicConfig(level=logging.ERROR)
-# Disable most loggers to reduce output
-logging.getLogger("PIL").setLevel(logging.ERROR)
-logging.getLogger("httpx").setLevel(logging.ERROR)
-logging.getLogger("urllib3").setLevel(logging.ERROR)
+log = logging.getLogger(__name__)
 
-# Set multiprocessing start method to 'spawn' to fix CUDA issues
-setup_multiprocessing()
 
-# Import AI/ML utilities
-from utils.ai_models import get_clip_model, get_image_embedding, generate_tags_and_description
-from utils.constants import CANDIDATE_TAGS, SIMILARITY_THRESHOLDS, DEFAULT_THRESHOLD
+def _settings():
+    config = UserConfig.get()
+    return {
+        "enabled": bool(config.zero_shot_enabled),
+        "model": config.zero_shot_model or "small",
+        "max_tags": config.min_tags or 5,
+        "min_confidence": config.zero_shot_min_confidence if config.zero_shot_min_confidence is not None else 0.1,
+    }
 
-# Set up signal handlers for graceful error handling
-import signal
-import traceback
-import sys
 
-def handle_segfault(signum, frame):
-    """Handle segmentation fault (SIGSEGV) more gracefully"""
-    error_msg = f"CRITICAL ERROR: Segmentation fault (SIGSEGV) detected in process {os.getpid()}"
-    stack_trace = ''.join(traceback.format_stack(frame))
-    
-    # Log the error
-    print(f"{error_msg}\nStack trace:\n{stack_trace}", file=sys.stderr)
-    
-    # Try to log to file as well
+@celery.task(name="tasks.tag_image")
+def tag_image(filename):
+    """Generate tags for one gallery image."""
+    from services import tagging
+
+    image = ImageDB.query.filter_by(filename=filename).first()
+    if image is None:
+        return
+    path = os.path.join(current_app.config["IMAGE_FOLDER"], filename)
+    if not os.path.exists(path):
+        log.warning("Cannot tag %s: file is missing", filename)
+        return
+    settings = _settings()
     try:
-        with open('/tmp/segfault_log.txt', 'a') as f:
-            f.write(f"\n{'-'*80}\n{datetime.datetime.now()}: {error_msg}\n")
-            f.write(f"Stack trace:\n{stack_trace}\n")
-    except:
-        pass
-    
-    # Exit more gracefully than a hard crash
-    os._exit(1)
-
-# Register the signal handler
-signal.signal(signal.SIGSEGV, handle_segfault)
-
-# Import and initialize Celery and APScheduler
-from celery import Celery
-from apscheduler.schedulers.background import BackgroundScheduler
-
-# Initialize Celery with memory limits
-celery = Celery('tasks', broker='redis://localhost:6379/0', backend='redis://localhost:6379/0')
-
-# Configure Celery with optimized settings and minimal logging
-celery.conf.update(
-    worker_max_tasks_per_child=10,        # Restart worker after 10 tasks
-    task_time_limit=1800,                 # 30 minute time limit per task
-    task_soft_time_limit=1500,            # 25 minute soft time limit
-    worker_concurrency=1,                 # Limit to 1 concurrent worker
-    broker_connection_retry_on_startup=True,
-    worker_hijack_root_logger=False,
-    worker_log_format='%(asctime)s [%(levelname)s] %(message)s',
-    worker_log_level='WARNING',           # Only log warnings and errors
-    task_track_started=False,
-    task_send_sent_event=False,
-    worker_send_task_events=False,
-    task_ignore_result=True
-)
-
-class FlaskTask(celery.Task):
-    def __call__(self, *args, **kwargs):
-        # Import the app inside the task to avoid circular imports
-        import sys
-        import os
-        # Add the current directory to the path if not already there
-        app_dir = os.path.dirname(os.path.abspath(__file__))
-        if app_dir not in sys.path:
-            sys.path.insert(0, app_dir)
-        
-        # Now import the app
-        from app import app as flask_app
-        with flask_app.app_context():
-            return self.run(*args, **kwargs)
-
-celery.Task = FlaskTask
-
-# Import APScheduler but don't initialize it here
-# The scheduler is now initialized in a dedicated process (scheduler.py)
-from apscheduler.schedulers.background import BackgroundScheduler
-
-#==============================================================================
-# CELERY TASKS - Image Processing & AI Tagging
-#==============================================================================
-
-@celery.task(bind=True, time_limit=600, soft_time_limit=500, max_retries=3)
-def process_image_tagging(self, filename):
-    """
-    Process an image: generate tags and a description using zero-shot models,
-    and update its record in the database.
-    """
-    from models import ImageDB, db, UserConfig
-    from flask import current_app
-    
-    # Get user configuration
-    config = UserConfig.query.first()
-    if not config:
-        from models import db
-        config = UserConfig(zero_shot_enabled=True, zero_shot_model="small")
-        db.session.add(config)
+        scores = tagging.score_image(path, settings["model"])
+        tags = tagging.pick_tags(scores, settings["max_tags"], settings["min_confidence"])
+    except Exception:
+        log.exception("Tagging %s failed", filename)
+        tags = []
+    image = ImageDB.query.filter_by(filename=filename).first()  # may have been edited meanwhile
+    if image is not None:
+        image.tags = ", ".join(tags)  # "" marks "attempted" so it is not retried forever
+        image.description = ("Contains " + ", ".join(tags) + ".") if tags else None
         db.session.commit()
-    
-    # Determine image path
-    image_folder = current_app.config.get("IMAGE_FOLDER", "./images")
-    image_path = os.path.join(image_folder, filename)
-    if not os.path.exists(image_path):
-        return {"status": "error", "message": "Image file not found", "filename": filename}
-    
+
+
+@celery.task(name="tasks.tag_untagged")
+def tag_untagged():
+    """Queue tagging for every image that has no tags yet."""
+    images = ImageDB.query.filter((ImageDB.tags.is_(None)) | (ImageDB.tags == "")).all()
+    for image in images:
+        image.tags = None
+    db.session.commit()
+    for image in images:
+        tag_image.delay(image.filename)
+    return len(images)
+
+
+@celery.task(name="tasks.retag_all")
+def retag_all():
+    """Replace the tags of every image using the current settings."""
+    images = ImageDB.query.all()
+    for image in images:
+        image.tags = None
+    db.session.commit()
+    for image in images:
+        tag_image.delay(image.filename)
+    return len(images)
+
+
+@celery.task(name="tasks.test_tagging", ignore_result=False)
+def test_tagging(path, model_size):
+    """Score a test image and return the top labels (used by the Settings page)."""
+    from services import tagging
+
     try:
-        # Check if this is a screenshot (which should use CLIP) or a regular image (which should use zero-shot)
-        is_screenshot = filename.startswith("screenshot_")
-        
-        if is_screenshot:
-            # For screenshots, use the existing CLIP model
-            clip_model_name = config.clip_model if config and config.clip_model else "ViT-B-32"
-            
-            # Get image embedding using the selected CLIP model
-            embedding, model_name = get_image_embedding(image_path)
-            if embedding is None:
-                return {"status": "error", "message": "Failed to compute embedding", "filename": filename}
-            
-            # Generate tags and description using CLIP
-            tags, description = generate_tags_and_description(embedding, model_name)
-            model_used = f"CLIP: {model_name}"
-        else:
-            # For regular images, use zero-shot if enabled
-            if hasattr(config, 'zero_shot_enabled') and config.zero_shot_enabled:
-                try:
-                    # Import zero-shot tagger
-                    from utils.zero_shot_tagger import generate_tags_with_zero_shot
-                    
-                    # Get model size from config
-                    model_size = config.zero_shot_model if hasattr(config, 'zero_shot_model') and config.zero_shot_model else "small"
-                    
-                    # Get max tags from config
-                    max_tags = config.min_tags if hasattr(config, 'min_tags') and config.min_tags is not None else 5
-                    
-                    # Get min confidence from config
-                    min_confidence = config.zero_shot_min_confidence if hasattr(config, 'zero_shot_min_confidence') and config.zero_shot_min_confidence is not None else 0.3
-                    
-                    # Generate tags and description using zero-shot
-                    # The function returns 3 values (tags, description, tags_with_scores) but we only need the first two
-                    tags, description, _ = generate_tags_with_zero_shot(
-                        image_path,
-                        model_size=model_size,
-                        max_tags=max_tags,
-                        min_confidence=min_confidence
-                    )
-                    
-                    model_used = f"Zero-Shot: {model_size}"
-                except Exception as e:
-                    # If zero-shot fails with an exception, fall back to CLIP
-                    current_app.logger.error(f"Error using zero-shot for {filename}: {e}, falling back to CLIP")
-                    
-                    # Get image embedding using the selected CLIP model
-                    embedding, model_name = get_image_embedding(image_path)
-                    if embedding is None:
-                        return {"status": "error", "message": "Failed to compute embedding", "filename": filename}
-                    
-                    # Generate tags and description using CLIP
-                    tags, description = generate_tags_and_description(embedding, model_name)
-                    model_used = f"CLIP: {model_name} (fallback)"
-            else:
-                # If zero-shot is disabled, use CLIP
-                clip_model_name = config.clip_model if config and config.clip_model else "ViT-B-32"
-                
-                # Get image embedding using the selected CLIP model
-                embedding, model_name = get_image_embedding(image_path)
-                if embedding is None:
-                    return {"status": "error", "message": "Failed to compute embedding", "filename": filename}
-                
-                # Generate tags and description using CLIP
-                tags, description = generate_tags_and_description(embedding, model_name)
-                model_used = f"CLIP: {model_name}"
-        
-        # Update database
-        img = ImageDB.query.filter_by(filename=filename).first()
-        if img:
-            img.tags = ", ".join(tags)
-            img.description = description
-            db.session.commit()
-            
-            return {
-                "status": "success",
-                "filename": filename,
-                "tags": tags,
-                "description": description,
-                "model_used": model_used
-            }
-        else:
-            return {"status": "error", "message": "Image not found in database", "filename": filename}
-    except Exception as e:
-        current_app.logger.error(f"Error in process_image_tagging: {e}")
-        return {"status": "error", "message": str(e), "filename": filename}
-
-def reembed_image(filename):
-    """
-    Recompute the tags and description for an image and update its record.
-    Simply calls process_image_tagging to avoid code duplication.
-    """
-    # Just call the process_image_tagging function directly
-    # This avoids duplicating the same logic and ensures consistency
-    return process_image_tagging(None, filename)
-
-# Global dictionary to track bulk tagging progress
-BULK_PROGRESS = {}
-
-@celery.task(bind=True)
-def bulk_tag_images(self):
-    """
-    Process all images that do not have tags. Returns a task ID that can be used to query progress.
-    """
-    from models import ImageDB
-    from flask import current_app
-    
-    try:
-        images = ImageDB.query.filter((ImageDB.tags == None) | (ImageDB.tags == "")).all()
-        total = len(images)
-        if total == 0:
-            return None
-        task_id = str(uuid.uuid4())
-        BULK_PROGRESS[task_id] = 0
-        for i, img in enumerate(images, start=1):
-            process_image_tagging.delay(img.filename)
-            BULK_PROGRESS[task_id] = (i / total) * 100
-        return task_id
-    except Exception as e:
-        current_app.logger.error(f"Error in bulk_tag_images: {e}")
-        return None
-
-@celery.task(bind=True, time_limit=1800, soft_time_limit=1500)
-def reembed_all_images(self):
-    """
-    Rerun tagging on all images using the currently selected models.
-    This is useful when changing the tagging models or settings.
-    """
-    from models import ImageDB, UserConfig
-    from flask import current_app
-    
-    try:
-        # Get user configuration
-        config = UserConfig.query.first()
-        if not config:
-            from models import db
-            config = UserConfig(zero_shot_enabled=True, zero_shot_model="small")
-            db.session.add(config)
-            db.session.commit()
-        
-        # Determine which models will be used
-        clip_model_name = config.clip_model if config and config.clip_model else "ViT-B-32"
-        zero_shot_model = config.zero_shot_model if hasattr(config, 'zero_shot_model') and config.zero_shot_model else "small"
-        zero_shot_enabled = config.zero_shot_enabled if hasattr(config, 'zero_shot_enabled') else True
-        
-        # No need to log model selection details
-        
-        # Get all images
-        images = ImageDB.query.all()
-        total = len(images)
-        
-        if total == 0:
-            return {"status": "success", "message": "No images found to tag"}
-        
-        # Create a task ID for tracking progress
-        task_id = str(uuid.uuid4())
-        BULK_PROGRESS[task_id] = 0
-        
-        # Clear all existing tags
-        from models import db
-        for img in images:
-            img.tags = ""
-            img.description = ""
-        db.session.commit()
-        
-        # Process images one at a time
-        for i, img in enumerate(images):
-            # Queue the image for processing
-            process_image_tagging.delay(img.filename)
-            
-            # Update progress
-            BULK_PROGRESS[task_id] = min(100, (i + 1) / total * 100)
-            
-            # Add a small delay between tasks to avoid overwhelming the system
-            time.sleep(0.1)
-            
+        scores = tagging.score_image(path, model_size)
+        settings = _settings()
         return {
-            "status": "success",
-            "message": f"Started retagging {total} images with appropriate models",
-            "task_id": task_id
+            "model": model_size,
+            "scores": [{"tag": t, "confidence": round(c, 4)} for t, c in scores[:15]],
+            "tags": tagging.pick_tags(scores, settings["max_tags"], settings["min_confidence"]),
         }
-    except Exception as e:
-        current_app.logger.error(f"Error in reembed_all_images: {e}")
-        return {"status": "error", "message": str(e)}
-
-def send_scheduled_image(event_id):
-    """
-    Send a scheduled image to a device.
-    
-    Returns:
-        dict: Status information about the image send operation.
-    """
-    # Import the app and create an application context
-    import logging
-    import asyncio
-    import traceback
-    logger = logging.getLogger(__name__)
-    
-    # Create a Flask app context to use current_app
-    from app import app as flask_app
-    with flask_app.app_context():
-        from models import ScheduleEvent, Device, db, Screenshot
-        from utils.database import load_crop_info_from_db, add_send_log_entry
-        from flask import current_app
-        from routes.browserless_routes import take_screenshot_with_puppeteer
-        
-        # Log the start of the scheduled image send process
-        current_app.logger.info(f"Starting scheduled image send for event ID: {event_id}")
-        
-        try:
-            # Get the event from the database
-            event = ScheduleEvent.query.get(event_id)
-            if not event:
-                current_app.logger.error(f"Event not found: {event_id}")
-                return            # Get the device from the database
-            device_obj = Device.query.filter_by(address=event.device).first()
-            if not device_obj:
-                current_app.logger.error(f"Device not found for event {event_id}")
-                return            # Check if this is a screenshot that needs to be refreshed
-            if event.refresh_screenshot:
-                # Check if the filename exists in the screenshots table
-                screenshot = Screenshot.query.filter_by(filename=event.filename).first()
-                if screenshot:
-                    current_app.logger.info(f"Refreshing screenshot {screenshot.name} before sending")
-                    try:
-                        # Get browserless config
-                        from models import BrowserlessConfig
-                        config = BrowserlessConfig.query.filter_by(active=True).first()
-                        if not config:
-                            current_app.logger.error("No active browserless configuration found")
-                        else:
-                            # Generate a new filename for the refreshed screenshot
-                            timestamp = datetime.datetime.now().strftime('%Y%m%d%H%M%S')
-                            new_filename = f"screenshot_{timestamp}.jpg"                            # Create screenshots folder if it doesn't exist
-                            screenshots_folder = os.path.join(current_app.config.get('DATA_FOLDER', './data'), 'screenshots')
-                            if not os.path.exists(screenshots_folder):
-                                os.makedirs(screenshots_folder)
-                            
-                            # Path for the new screenshot file
-                            filepath = os.path.join(screenshots_folder, new_filename)
-                            
-                            # Take the new screenshot
-                            asyncio.run(take_screenshot_with_puppeteer(
-                                url=screenshot.url,
-                                config=config,
-                                filepath=filepath
-                            ))
-                            
-                            current_app.logger.info(f"Screenshot refreshed successfully: {filepath}")
-                            
-                            # Copy crop info from old screenshot to new one
-                            from models import ScreenshotCropInfo
-                            old_crop_info = ScreenshotCropInfo.query.filter_by(filename=event.filename).first()
-                            if old_crop_info:                                # Check if crop info already exists for the new filename
-                                new_crop_info = ScreenshotCropInfo.query.filter_by(filename=new_filename).first()
-                                if not new_crop_info:
-                                    new_crop_info = ScreenshotCropInfo(filename=new_filename)
-                                    db.session.add(new_crop_info)
-                                
-                                # Copy all crop data
-                                new_crop_info.x = old_crop_info.x
-                                new_crop_info.y = old_crop_info.y
-                                new_crop_info.width = old_crop_info.width
-                                new_crop_info.height = old_crop_info.height
-                                new_crop_info.resolution = old_crop_info.resolution
-                                db.session.commit()
-                            
-                            # Update the screenshot record in the database
-                            screenshot.filename = new_filename
-                            screenshot.last_updated = datetime.datetime.utcnow()
-                            
-                            # Update the event to use the new filename
-                            event.filename = new_filename
-                            db.session.commit()                    except Exception as e:
-                        current_app.logger.error(f"Error refreshing screenshot: {e}")
-    
-            image_folder = current_app.config.get("IMAGE_FOLDER", "./images")
-            data_folder = current_app.config.get("DATA_FOLDER", "./data")
-            screenshots_folder = os.path.join(data_folder, 'screenshots')
-            
-            # Check if the file is a screenshot or a regular image
-            filepath = os.path.join(screenshots_folder, event.filename)
-            if not os.path.exists(filepath):
-                # Try in the regular images folder
-                filepath = os.path.join(image_folder, event.filename)
-                if not os.path.exists(filepath):
-                    current_app.logger.error("Image file not found: %s", filepath)
-                    return
-    
-            addr = device_obj.address
-            if not (addr.startswith("http://") or addr.startswith("https://")):
-                addr = "http://" + addr
-    
-            with Image.open(filepath) as orig_img:
-                orig_w, orig_h = orig_img.size
-                parts = device_obj.resolution.split("x")
-                dev_width = int(parts[0])
-                dev_height = int(parts[1])
-                
-                # Check if device is in portrait orientation
-                is_portrait = device_obj.orientation.lower() == 'portrait'                # Calculate aspect ratio based on device orientation
-                # This ratio is used for cropping to ensure the image fits the display correctly
-                if is_portrait:
-                    # For portrait displays, use height/width (taller than wide)
-                    device_ratio = dev_height / dev_width                else:
-                    # For landscape displays, use width/height (wider than tall)
-                    device_ratio = dev_width / dev_height                # Log the original image dimensions and device info                # First check for ScreenshotCropInfo for screenshots
-                from models import ScreenshotCropInfo
-                screenshot_crop = None
-                if event.filename.startswith("screenshot_"):
-                    screenshot_crop = ScreenshotCropInfo.query.filter_by(filename=event.filename).first()
-                    if screenshot_crop:                # If screenshot crop info exists, use it
-                if screenshot_crop:
-                    x = screenshot_crop.x
-                    y = screenshot_crop.y
-                    w = screenshot_crop.width
-                    h = screenshot_crop.height                    cropped = orig_img.crop((x, y, x + w, y + h))
-                else:
-                    # Otherwise check for regular CropInfo
-                    cdata = load_crop_info_from_db(event.filename)
-                    if cdata:
-                        x = cdata.get("x", 0)
-                        y = cdata.get("y", 0)
-                        w = cdata.get("width", orig_w)
-                        h = cdata.get("height", orig_h)                        cropped = orig_img.crop((x, y, x + w, y + h))
-                    else:
-                        # If no crop data, create an auto-centered crop
-                        current_app.logger.info("No crop data found, using auto-centered crop")
-                        orig_ratio = orig_w / orig_h
-                        
-                        # Log the ratios for debugging                        if orig_ratio > device_ratio:
-                            # Image is wider than device ratio, use full height
-                            new_width = int(orig_h * device_ratio)
-                            left = (orig_w - new_width) // 2
-                            crop_box = (left, 0, left + new_width, orig_h)
-                        else:
-                            # Image is taller than device ratio, use full width
-                            new_height = int(orig_w / device_ratio)
-                            top = (orig_h - new_height) // 2
-                            crop_box = (0, top, orig_w, top + new_height)                        cropped = orig_img.crop(crop_box)                # Step 2: Resize and rotate the cropped image to match the target resolution and orientation                # IMPORTANT: The rotation is applied based on the device orientation in the database
-                # If the eInk display itself is also rotating the image, this might cause double rotation
-                
-                # If portrait, rotate the image 90 degrees clockwise
-                if is_portrait:
-                    current_app.logger.info(f"Device is in PORTRAIT mode, rotating image 90° clockwise")
-                    cropped = cropped.rotate(-90, expand=True)  # -90 for clockwise rotation                    # For portrait displays, we swap width and height in the final resize
-                    # This is because the physical display is rotated, but the native resolution
-                    # is still reported as if it were in landscape                    final_img = cropped.resize((dev_height, dev_width), Image.LANCZOS)                else:
-                    current_app.logger.info(f"Device is in LANDSCAPE mode, no rotation needed")
-                    # For landscape displays, we use the normal dimensions
-                    final_img = cropped.resize((dev_width, dev_height), Image.LANCZOS)                temp_dir = os.path.join(data_folder, "temp")
-                if not os.path.exists(temp_dir):
-                    os.makedirs(temp_dir)
-                # Create a unique temporary filename to avoid any caching issues
-                import uuid
-                unique_id = uuid.uuid4().hex[:8]
-                temp_filename = os.path.join(temp_dir, f"temp_{unique_id}_{event.filename}")
-                
-                # Save the final image with high quality
-                final_img.save(temp_filename, format="JPEG", quality=95)
-                current_app.logger.info(f"Original image path: {filepath}")
-                current_app.logger.info(f"Saved temporary file: {temp_filename}")            # Verify the temporary file exists and has the correct dimensions
+    finally:
+        for cleanup in (os.remove, os.rmdir):
             try:
-                with Image.open(temp_filename) as verify_img:            except Exception as e:
-                current_app.logger.error(f"Error verifying temporary file: {e}")
-            
-            # Send the temporary file to the device using httpx
-            # Create a unique identifier for this scheduled send
-            import uuid
-            import httpx
-            send_id = uuid.uuid4().hex[:8]
-            
-            # Log the image details before sending
-            current_app.logger.info(f"[SCHEDULED-{send_id}] Sending image {event.filename} to device {device_obj.friendly_name} at {addr}")
-            current_app.logger.info(f"[SCHEDULED-{send_id}] Temporary file path: {temp_filename}")
-            
-            # URL for the send_image endpoint
-            url = f"{addr}/send_image"
-            current_app.logger.info(f"[SCHEDULED-{send_id}] Sending request to: {url}")
-            
-            try:
-                # Use curl to send the image as it's proven to work reliably with e-ink displays
-                # First, make sure the URL doesn't have any query parameters
-                base_url = url.split('?')[0]
-                
-                # Add verbose diagnostic logging
-                current_app.logger.info(f"[SCHEDULED-{send_id}] Image properties: temp_file={temp_filename}")
-                current_app.logger.info(f"[SCHEDULED-{send_id}] Target device: {device_obj.friendly_name} at {addr}")
-                current_app.logger.info(f"[SCHEDULED-{send_id}] Using URL: {base_url}")
-                
-                # Get the file size for logging
-                file_size = os.path.getsize(temp_filename)                # Verify the image with Pillow to ensure it's not corrupted
-                try:
-                    with Image.open(temp_filename) as verify_img:                except Exception as e:
-                    current_app.logger.error(f"[SCHEDULED-{send_id}] Image verification failed: {e}")
-                    return f"Error with processed image: {e}", 500
-                    
-                # Execute the exact curl command that we know works
-                curl_cmd = ["curl", "-v", "-F", f"file=@{temp_filename}", base_url]
-                current_app.logger.info(f"[SCHEDULED-{send_id}] Executing curl command: {' '.join(curl_cmd)}")
-                
-                try:
-                    # Run curl with verbose output to see exactly what's happening
-                    result = subprocess.run(curl_cmd, capture_output=True, text=True, timeout=120)
-                    
-                    # Log comprehensive information about the curl command result
-                    current_app.logger.info(f"[SCHEDULED-{send_id}] Curl exit code: {result.returncode}")                    # Write to a separate log file for easier debugging
-                    # Create a response-like object to maintain compatibility
-                    class CurlResponse:
-                        def __init__(self, text, code):
-                            self.text = text
-                            self.status_code = code
-                    
-                    # Use the curl exit code to determine success or failure
-                    status_code = 200 if result.returncode == 0 else 500
-                    
-                    # Check for known error patterns in the output
-                    if "Error" in result.stdout or "error" in result.stdout:
-                        current_app.logger.error(f"[SCHEDULED-{send_id}] Error detected in curl stdout: {result.stdout}")
-                        response = CurlResponse(result.stdout, 500)
-                    else:
-                        response = CurlResponse(result.stdout, status_code)
-                    
-                    # Return error if curl failed
-                    if result.returncode != 0:
-                        current_app.logger.error(f"[SCHEDULED-{send_id}] Curl command failed with exit code {result.returncode}")
-                        return {"status": "error", "message": f"Curl command failed with exit code {result.returncode}"}
-                
-                except subprocess.TimeoutExpired:
-                    current_app.logger.error(f"[SCHEDULED-{send_id}] Curl command timed out after 120 seconds")
-                    return {"status": "error", "message": "Curl command timed out"}
-                
-                except Exception as e:
-                    current_app.logger.error(f"[SCHEDULED-{send_id}] Exception executing curl: {e}")
-                    return {"status": "error", "message": f"Exception executing curl: {e}"}
-                
-                # Log the response details - FIXED INDENTATION                if hasattr(response, 'headers'):                if response.status_code != 200:
-                    current_app.logger.error(f"[SCHEDULED-{send_id}] Error sending image: {response.text}")
-                    return {"status": "error", "message": f"Error sending image: {response.text}"}
-                
-                
-            except httpx.TimeoutException:
-                current_app.logger.error(f"[SCHEDULED-{send_id}] HTTP request timed out after 120 seconds")
-                return
-            except httpx.RequestError as e:
-                current_app.logger.error(f"[SCHEDULED-{send_id}] HTTP request error: {e}")
-                return
-            except Exception as e:
-                current_app.logger.error(f"[SCHEDULED-{send_id}] Unexpected error: {e}")
-                return
-            
-            # Delete the temporary file after sending
-            try:
-                os.remove(temp_filename)
-            except Exception as e:
-                current_app.logger.error(f"[SCHEDULED-{send_id}] Error deleting temporary file: {e}")
-            
-            # If we reach this point, it means the request was successful (status code 200)
-            
-            # Update the event status in the database
-            event.sent = True
-            db.session.commit()
-            current_app.logger.info(f"[SCHEDULED-{send_id}] Updated database: event {event.id} marked as sent")
-            
-            # Update the device's last_sent field
-            device_obj.last_sent = event.filename
-            db.session.commit()
-            
-            # Add a log entry for this send operation
-            add_send_log_entry(event.filename)
-
-            return {"status": "success", "message": f"Successfully sent image {event.filename} to device {device_obj.friendly_name}"}
-            
-        except Exception as e:
-            # Log the exception with full traceback
-            current_app.logger.error(f"Error in send_scheduled_image: {e}")
-            current_app.logger.error(traceback.format_exc())
-
-            # Ensure event is not incorrectly marked as sent in case of error
-            try:
-                # Reload the event to make sure we're working with current data
-                refreshed_event = ScheduleEvent.query.get(event_id)
-                if refreshed_event and not refreshed_event.sent:
-                    current_app.logger.info(f"Event {event_id} not marked as sent after error, keeping as unsent for retry")
-            except Exception as db_error:
-                current_app.logger.error(f"Error checking event sent status: {db_error}")
-                
-            return {"status": "error", "message": str(e)}
-            current_app.logger.error("Error in send_scheduled_image: %s", e)
-            return
-    
-        # Reschedule recurring events
-        if event.recurrence and event.recurrence.lower() != "none":
-            try:
-                import pytz
-                copenhagen_tz = pytz.timezone('Europe/Copenhagen')
-                
-                # Parse the datetime string
-                dt = datetime.datetime.fromisoformat(event.datetime_str)
-                
-                # Ensure the datetime is in Copenhagen timezone
-                if dt.tzinfo is None:
-                    dt = copenhagen_tz.localize(dt)
-                else:
-                    dt = dt.astimezone(copenhagen_tz)
-                    
-            except Exception as e:
-                current_app.logger.error("Error parsing datetime_str: %s", e)
-                return
-                
-            if event.recurrence.lower() == "daily":
-                next_dt = dt + datetime.timedelta(days=1)
-            elif event.recurrence.lower() == "weekly":
-                next_dt = dt + datetime.timedelta(weeks=1)
-            elif event.recurrence.lower() == "monthly":
-                next_dt = dt + datetime.timedelta(days=30)
-            else:
-                next_dt = None
-                
-            if next_dt:
-                # Update the event in the database with the new date
-                event.datetime_str = next_dt.isoformat()
-                event.sent = False
-                db.session.commit()
-                
-                # Note: We don't schedule the job here anymore
-                # The dedicated scheduler process will pick up this event on its next run
-                current_app.logger.info(f"Rescheduled event {event.id} for {next_dt}")
-
-@celery.task(bind=True, ignore_result=True)
-def fetch_device_metrics(self=None):
-    """
-    Check if devices are online and update their status in the database.
-    This task runs periodically to ensure we have up-to-date status information.
-    Logging has been minimized to prevent log flooding.
-    
-    Note: The self parameter is optional to allow this function to be called
-    both as a Celery task and directly by the scheduler.
-    """
-    # Import the app and create an application context if needed
-    # This is needed when the function is called directly by the scheduler
-    import logging
-    logger = logging.getLogger(__name__)
-    
-    # Create a Flask app context to use current_app
-    from app import app as flask_app
-    with flask_app.app_context():
-        from models import Device, db
-        from flask import current_app
-        import httpx
-        
-        # Disable httpx logging
-        logging.getLogger("httpx").setLevel(logging.WARNING)
-    
-        try:
-            devices = Device.query.all()
-            status_changes = 0
-            
-            for device in devices:
-                try:
-                    # Ensure the address has a scheme
-                    address = device.address
-                    if not (address.startswith("http://") or address.startswith("https://")):
-                        address = "http://" + address
-                    
-                    # Store previous status to detect changes
-                    was_online = device.online
-                    
-                    # Try to connect to the device's display_info endpoint
-                    try:
-                        # Use a short timeout to avoid blocking
-                        response = httpx.get(f"{address}/display_info", timeout=5.0)
-                        
-                        if response.status_code == 200:
-                            # Only update and log if status changed
-                            if not was_online:
-                                device.online = True
-                                db.session.commit()
-                                status_changes += 1
-                        else:
-                            # Only update and log if status changed
-                            if was_online:
-                                device.online = False
-                                db.session.commit()
-                                status_changes += 1
-                    except Exception:
-                        # Only update if status changed
-                        if was_online:
-                            device.online = False
-                            db.session.commit()
-                            status_changes += 1
-                except Exception:
-                    # Silently continue to next device
-                    pass
-                    
-            # Only log if there were status changes
-            if status_changes > 0:
-                current_app.logger.info(f"Updated status for {status_changes} devices")
-                
-            return {"status": "success", "message": f"Checked status of {len(devices)} devices"}
-        except Exception:
-            # Catch all exceptions to prevent task failures
-            return {"status": "error", "message": "Error checking device status"}
-
-# The scheduler functionality has been moved to scheduler.py
-# The start_scheduler function has been removed as it's no longer needed
+                cleanup(path if cleanup is os.remove else os.path.dirname(path))
+            except OSError:
+                pass

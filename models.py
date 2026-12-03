@@ -1,116 +1,199 @@
 """
-Database models for InkyDocker application.
-Defines SQLAlchemy models for images, devices, schedules, and configurations.
+Database models.
+
+Table and column names match earlier InkyDocker versions, so an existing
+data/mydb.sqlite keeps working. `ensure_schema()` creates missing tables and
+adds missing columns on startup, which replaces the old Alembic migrations.
 """
-from flask_sqlalchemy import SQLAlchemy
+import logging
 from datetime import datetime
 
+from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy import event, inspect, text
+from sqlalchemy.engine import Engine
+
 db = SQLAlchemy()
+log = logging.getLogger(__name__)
 
-class BrowserlessConfig(db.Model):
-    __tablename__ = 'browserless_config'
-    id = db.Column(db.Integer, primary_key=True)
-    address = db.Column(db.String(256), nullable=False)
-    port = db.Column(db.Integer, nullable=False)
-    token = db.Column(db.String(256), nullable=True)
-    active = db.Column(db.Boolean, default=True)
 
-class Screenshot(db.Model):
-    __tablename__ = 'screenshots'
-    id = db.Column(db.Integer, primary_key=True)
-    name = db.Column(db.String(256), nullable=False)
-    url = db.Column(db.String(1024), nullable=False)
-    filename = db.Column(db.String(256), unique=True, nullable=False)
-    last_updated = db.Column(db.DateTime, default=datetime.utcnow)
+@event.listens_for(Engine, "connect")
+def _sqlite_pragmas(dbapi_connection, _record):
+    """WAL mode lets the web app, worker and scheduler read while one writes."""
+    if dbapi_connection.__class__.__module__.startswith("sqlite3"):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=30000")
+        cursor.close()
 
-class ScreenshotCropInfo(db.Model):
-    __tablename__ = 'screenshot_crop_info'
-    filename = db.Column(db.String(256), primary_key=True)
-    x = db.Column(db.Float, default=0)
-    y = db.Column(db.Float, default=0)
-    width = db.Column(db.Float)
-    height = db.Column(db.Float)
-    resolution = db.Column(db.String(32))  # Store the display resolution (e.g., "1024x768")
 
 class Device(db.Model):
-    __tablename__ = 'devices'
+    __tablename__ = "devices"
     id = db.Column(db.Integer, primary_key=True)
-    color = db.Column(db.String(16), nullable=False)
+    color = db.Column(db.String(16), nullable=False, default="#3b82f6")
     friendly_name = db.Column(db.String(128), nullable=False)
-    orientation = db.Column(db.String(32), nullable=False)
+    orientation = db.Column(db.String(32), nullable=False, default="landscape")
     address = db.Column(db.String(256), nullable=False)
     display_name = db.Column(db.String(128))
     resolution = db.Column(db.String(32))
     online = db.Column(db.Boolean, default=False)
     last_sent = db.Column(db.String(256))
 
-    def __repr__(self):
-        return f"<Device {self.friendly_name} ({self.address})>"
+    @property
+    def url(self):
+        address = (self.address or "").strip().rstrip("/")
+        if not address.startswith(("http://", "https://")):
+            address = "http://" + address
+        return address
+
+    @property
+    def size(self):
+        """Native panel size as (width, height), or None if unknown."""
+        try:
+            w, h = (int(p) for p in (self.resolution or "").lower().split("x"))
+            if w > 0 and h > 0:
+                return w, h
+        except ValueError:
+            pass
+        return None
+
+    @property
+    def is_portrait(self):
+        return (self.orientation or "").lower() == "portrait"
+
+    @property
+    def view_size(self):
+        """Size of the picture as the viewer sees it (portrait swaps the axes)."""
+        size = self.size
+        if not size:
+            return None
+        return (size[1], size[0]) if self.is_portrait else size
+
 
 class ImageDB(db.Model):
-    __tablename__ = 'images'
+    __tablename__ = "images"
     id = db.Column(db.Integer, primary_key=True)
     filename = db.Column(db.String(256), unique=True, nullable=False)
-    tags = db.Column(db.String(512), nullable=True)         # comma-separated tags
-    description = db.Column(db.Text, nullable=True)           # description text
-    favorite = db.Column(db.Boolean, default=False)           # favorite flag
+    tags = db.Column(db.String(512))  # comma separated; NULL means "not tagged yet"
+    description = db.Column(db.Text)
+    favorite = db.Column(db.Boolean, default=False)
 
-    def __repr__(self):
-        return f"<ImageDB {self.filename}>"
+    @property
+    def tag_list(self):
+        return [t.strip() for t in (self.tags or "").split(",") if t.strip()]
+
 
 class CropInfo(db.Model):
-    __tablename__ = 'crop_info'
+    __tablename__ = "crop_info"
     filename = db.Column(db.String(256), primary_key=True)
     x = db.Column(db.Float, default=0)
     y = db.Column(db.Float, default=0)
     width = db.Column(db.Float)
     height = db.Column(db.Float)
-    resolution = db.Column(db.String(32))  # Store the display resolution (e.g., "1024x768")
+    resolution = db.Column(db.String(32))
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
-    def __repr__(self):
-        return f"<CropInfo {self.filename}>"
+
+class Screenshot(db.Model):
+    __tablename__ = "screenshots"
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(256), nullable=False)
+    url = db.Column(db.String(1024), nullable=False)
+    filename = db.Column(db.String(256), unique=True, nullable=False)
+    last_updated = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class ScreenshotCropInfo(db.Model):
+    __tablename__ = "screenshot_crop_info"
+    filename = db.Column(db.String(256), primary_key=True)
+    x = db.Column(db.Float, default=0)
+    y = db.Column(db.Float, default=0)
+    width = db.Column(db.Float)
+    height = db.Column(db.Float)
+    resolution = db.Column(db.String(32))
+
+
+class BrowserlessConfig(db.Model):
+    __tablename__ = "browserless_config"
+    id = db.Column(db.Integer, primary_key=True)
+    address = db.Column(db.String(256), nullable=False)
+    port = db.Column(db.Integer, nullable=False)
+    token = db.Column(db.String(256))
+    active = db.Column(db.Boolean, default=True)
+
 
 class SendLog(db.Model):
-    __tablename__ = 'send_log'
+    __tablename__ = "send_log"
     id = db.Column(db.Integer, primary_key=True)
     filename = db.Column(db.String(256), nullable=False)
     timestamp = db.Column(db.DateTime, default=datetime.utcnow)
 
-    def __repr__(self):
-        return f"<SendLog {self.filename} {self.timestamp}>"
 
 class ScheduleEvent(db.Model):
-    __tablename__ = 'schedule_events'
+    __tablename__ = "schedule_events"
     id = db.Column(db.Integer, primary_key=True)
     filename = db.Column(db.String(256), nullable=False)
-    device = db.Column(db.String(256), nullable=False)
-    datetime_str = db.Column(db.String(32))
+    device = db.Column(db.String(256), nullable=False)  # device address
+    datetime_str = db.Column(db.String(32))  # next run, ISO 8601 with offset
     sent = db.Column(db.Boolean, default=False)
-    recurrence = db.Column(db.String(20), default="none")  # Recurrence type
-    refresh_screenshot = db.Column(db.Boolean, default=False)  # Whether to refresh screenshot before sending
+    recurrence = db.Column(db.String(20), default="none")
+    refresh_screenshot = db.Column(db.Boolean, default=False)
+    last_error = db.Column(db.Text)
 
-    def __repr__(self):
-        return f"<ScheduleEvent {self.filename} on {self.device}>"
 
 class UserConfig(db.Model):
-    __tablename__ = 'user_config'
+    """Image tagging settings (column names kept from earlier versions)."""
+    __tablename__ = "user_config"
     id = db.Column(db.Integer, primary_key=True)
-    location = db.Column(db.String(256))
-    
-    # CLIP model settings (kept for screenshot processing)
-    clip_model = db.Column(db.String(64), default="ViT-B-32")  # Column for chosen CLIP model (using consistent format with tasks.py)
-    min_tags = db.Column(db.Integer, default=5)  # Maximum number of tags to generate for images (with similarity threshold)
-    custom_model = db.Column(db.String(256), nullable=True)  # Custom model name (e.g., "openai/clip-vit-base-patch32")
-    custom_model_enabled = db.Column(db.Boolean, default=False)  # Whether to use the custom model
-    similarity_threshold = db.Column(db.String(20), default="medium")  # Similarity threshold level (very_high, high, medium, low, very_low)
-    
-    # Zero-shot model settings (for image tagging)
-    zero_shot_enabled = db.Column(db.Boolean, default=True)  # Whether to use zero-shot for image tagging (default to True)
-    zero_shot_model = db.Column(db.String(64), default="base")  # Selected zero-shot model (base or large)
-    zero_shot_min_confidence = db.Column(db.Float, default=0.1)  # Minimum confidence threshold for zero-shot tags
+    zero_shot_enabled = db.Column(db.Boolean, default=True)
+    zero_shot_model = db.Column(db.String(64), default="small")
+    min_tags = db.Column(db.Integer, default=5)  # maximum tags per image
+    zero_shot_min_confidence = db.Column(db.Float, default=0.1)
 
-    def __repr__(self):
-        return f"<UserConfig {self.id} - Location: {self.location}>"
+    @classmethod
+    def get(cls):
+        config = cls.query.first()
+        if config is None:
+            config = cls(zero_shot_enabled=True, zero_shot_model="small",
+                         min_tags=5, zero_shot_min_confidence=0.1)
+            db.session.add(config)
+            db.session.commit()
+        return config
 
-# DeviceMetrics model removed - we only track online status now
+
+def ensure_schema():
+    """Create missing tables and add missing columns (SQLite-friendly, idempotent)."""
+    db.create_all()
+    engine = db.engine
+    inspector = inspect(engine)
+    for table in db.metadata.sorted_tables:
+        existing = {c["name"] for c in inspector.get_columns(table.name)}
+        for column in table.columns:
+            if column.name in existing:
+                continue
+            ddl = f'ALTER TABLE {table.name} ADD COLUMN "{column.name}" {column.type.compile(engine.dialect)}'
+            default = getattr(column.default, "arg", None)
+            if isinstance(default, bool):
+                ddl += f" DEFAULT {int(default)}"
+            elif isinstance(default, (int, float)):
+                ddl += f" DEFAULT {default}"
+            elif isinstance(default, str):
+                ddl += " DEFAULT '{}'".format(default.replace("'", "''"))
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text(ddl))
+                log.warning("Added missing column %s.%s", table.name, column.name)
+            except Exception as exc:  # another process may have added it first
+                if "duplicate column" not in str(exc).lower():
+                    raise
+
+    # Data fix-ups for databases created by older versions.
+    with engine.begin() as conn:
+        conn.execute(text(
+            "UPDATE user_config SET zero_shot_model='small' "
+            "WHERE zero_shot_model IS NULL OR zero_shot_model NOT IN ('small','medium','large')"
+        ))
+        conn.execute(text("UPDATE user_config SET zero_shot_enabled=1 WHERE zero_shot_enabled IS NULL"))
+        conn.execute(text("UPDATE user_config SET min_tags=5 WHERE min_tags IS NULL OR min_tags < 1"))
+        conn.execute(text("UPDATE user_config SET zero_shot_min_confidence=0.1 WHERE zero_shot_min_confidence IS NULL"))
+        conn.execute(text("UPDATE schedule_events SET recurrence='none' WHERE recurrence IS NULL"))
+        conn.execute(text("UPDATE schedule_events SET sent=0 WHERE sent IS NULL"))

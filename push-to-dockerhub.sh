@@ -46,7 +46,7 @@ echo "Building and pushing image as $DOCKER_USERNAME/inkydocker:$IMAGE_TAG$TAG_S
 echo "GPU support: $USE_GPU"
 
 # Build the image with the specified tag and GPU setting
-DOCKER_USERNAME=$DOCKER_USERNAME IMAGE_TAG=$IMAGE_TAG USE_GPU=$USE_GPU docker-compose build
+DOCKER_USERNAME=$DOCKER_USERNAME IMAGE_TAG=$IMAGE_TAG IMAGE_SUFFIX=$TAG_SUFFIX USE_GPU=$USE_GPU docker compose build
 
 # Check if build was successful
 if [ $? -ne 0 ]; then

@@ -1,18 +1,11 @@
-from utils.init import setup_multiprocessing
-
-# Set multiprocessing start method to 'spawn' to fix CUDA issues
-setup_multiprocessing()
-
-# Gunicorn config
+"""Gunicorn settings for the web interface."""
 bind = "0.0.0.0:5001"
 workers = 2
-timeout = 300
 worker_class = "gthread"
-threads = 4
-max_requests = 100
-preload_app = True
-
-# Log settings
-accesslog = "-"
+threads = 8
+# Taking a website screenshot can take a minute or more.
+timeout = 180
+graceful_timeout = 30
+accesslog = None  # set to "-" to log every request
 errorlog = "-"
-loglevel = "info"
+loglevel = "warning"

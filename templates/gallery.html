@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Gallery{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+  <h1 class="h3 mb-0 me-auto">Gallery</h1>
+  <input type="file" id="fileInput" accept="image/*,.heic,.heif" multiple hidden>
+  <button class="btn btn-primary" id="uploadBtn"><i class="bi bi-upload me-1"></i>Upload images</button>
+</div>
+
+{% if not devices %}
+<div class="alert alert-info d-flex align-items-center gap-2">
+  <i class="bi bi-info-circle fs-5"></i>
+  <div>No displays yet. <a href="{{ url_for('pages.settings') }}#displays" class="alert-link">Add your e-ink display in Settings</a>
+    to start sending pictures.</div>
+</div>
+{% else %}
+<div class="now-showing mb-4" id="nowShowing"></div>
+{% endif %}
+
+<div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+  <div class="input-group search-box">
+    <span class="input-group-text"><i class="bi bi-search"></i></span>
+    <input type="search" class="form-control" id="search" placeholder="Search tags or file names…" autocomplete="off">
+  </div>
+  <input type="checkbox" class="btn-check" id="favoritesOnly" autocomplete="off">
+  <label class="btn btn-outline-warning" for="favoritesOnly"><i class="bi bi-star-fill"></i> Favourites</label>
+  <span class="text-muted small ms-auto" id="resultCount"></span>
+  <span class="badge text-bg-info d-none" id="taggingBadge"><span class="spinner-grow spinner-grow-sm me-1"></span><span></span></span>
+</div>
+
+<div class="progress mb-3 d-none" id="uploadProgress" role="progressbar" style="height: 1.5rem">
+  <div class="progress-bar progress-bar-striped progress-bar-animated" style="width: 0%"></div>
+</div>
+
+<div class="row row-cols-2 row-cols-sm-3 row-cols-lg-4 row-cols-xl-5 g-3" id="grid"></div>
+<div class="text-center text-muted py-5 d-none" id="emptyState">
+  <i class="bi bi-images display-4 d-block mb-2"></i>
+  <span id="emptyText">No images yet. Upload some, or drop files anywhere on this page.</span>
+</div>
+<div class="text-center py-4" id="sentinel"><div class="spinner-border text-secondary d-none" id="loadingSpinner"></div></div>
+
+<div class="drop-overlay d-none" id="dropOverlay"><div><i class="bi bi-cloud-arrow-up display-3 d-block"></i>Drop images to upload</div></div>
+
+<!-- Image details -->
+<div class="modal fade" id="detailsModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title text-truncate" id="detailsTitle"></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="row g-4">
+          <div class="col-lg-8 text-center"><img id="detailsImage" class="details-image" alt=""></div>
+          <div class="col-lg-4">
+            <dl class="row small mb-3">
+              <dt class="col-5 text-muted fw-normal">Size</dt><dd class="col-7" id="detailsSize"></dd>
+              <dt class="col-5 text-muted fw-normal">File size</dt><dd class="col-7" id="detailsFilesize"></dd>
+              <dt class="col-5 text-muted fw-normal">Crop</dt><dd class="col-7" id="detailsCrop"></dd>
+            </dl>
+            <div class="form-check form-switch mb-3">
+              <input class="form-check-input" type="checkbox" role="switch" id="detailsFavorite">
+              <label class="form-check-label" for="detailsFavorite">Favourite</label>
+            </div>
+            <label class="form-label" for="tagInput">Tags</label>
+            <div class="tag-editor mb-1" id="tagEditor"></div>
+            <div class="input-group input-group-sm mb-1">
+              <input type="text" class="form-control" id="tagInput" placeholder="Add a tag and press Enter">
+              <button class="btn btn-outline-secondary" type="button" id="tagAdd">Add</button>
+            </div>
+            <div class="form-text mb-3" id="tagStatus"></div>
+            <div class="d-grid gap-2">
+              <button class="btn btn-primary" id="detailsSend"><i class="bi bi-send me-1"></i>Send to display</button>
+              <button class="btn btn-outline-secondary" id="detailsCropBtn"><i class="bi bi-crop me-1"></i>Crop for display</button>
+              <button class="btn btn-outline-secondary" id="detailsRetag" data-busy="Queuing…"><i class="bi bi-magic me-1"></i>Re-tag automatically</button>
+              <button class="btn btn-outline-danger" id="detailsDelete"><i class="bi bi-trash me-1"></i>Delete image</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/gallery.js') }}"></script>
+{% endblock %}

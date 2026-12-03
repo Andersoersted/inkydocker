@@ -1,602 +1,103 @@
-/* Global Styles */
-* {
-  box-sizing: border-box;
+/* InkyDocker styles (on top of Bootstrap 5) */
+body { background: #f5f6f8; }
+.navbar .nav-link.active { font-weight: 600; }
+
+/* ---- Picture cards ---- */
+.pic-card { position: relative; overflow: hidden; }
+.pic-thumb {
+  display: flex; align-items: center; justify-content: center;
+  aspect-ratio: 4 / 3; width: 100%; padding: 0; border: 0;
+  background: #e9ecef; overflow: hidden; cursor: pointer;
 }
-body {
-  margin: 0;
-  font-family: 'Helvetica Neue', Arial, sans-serif;
-  background: #f0f2f5;
-  color: #333;
-  line-height: 1.6;
+.pic-thumb img { width: 100%; height: 100%; object-fit: cover; transition: transform .2s; }
+.pic-thumb:hover img { transform: scale(1.04); }
+.shot-thumb img { object-position: top; }
+.fav-btn {
+  position: absolute; top: .4rem; right: .4rem; border: 0; border-radius: 50%;
+  width: 2rem; height: 2rem; background: rgba(0, 0, 0, .45); color: #fff; opacity: .85;
 }
-  /* Standardized Grid System */
-  .container {
-    max-width: 1200px;
-    margin: 2rem auto;
-    padding: 0 1.5rem;
-  }
-  
-  /* Standardized Spacing System */
-  .mb-1 { margin-bottom: 0.5rem; }
-  .mb-2 { margin-bottom: 1rem; }
-  .mb-3 { margin-bottom: 1.5rem; }
-  .mb-4 { margin-bottom: 2rem; }
-  .mb-5 { margin-bottom: 3rem; }
-  
-  .mt-1 { margin-top: 0.5rem; }
-  .mt-2 { margin-top: 1rem; }
-  .mt-3 { margin-top: 1.5rem; }
-  .mt-4 { margin-top: 2rem; }
-  .mt-5 { margin-top: 3rem; }
-  
-  .p-1 { padding: 0.5rem; }
-  .p-2 { padding: 1rem; }
-  .p-3 { padding: 1.5rem; }
-  .p-4 { padding: 2rem; }
-  .p-5 { padding: 3rem; }
-  /* Standardized Card System */
-  .card {
-    background: #fff;
-    border-radius: 8px;
-    padding: 1.5rem;
-    margin-bottom: 1.5rem;
-    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-    transition: box-shadow 0.3s ease;
-  }
-  .card:hover {
-    box-shadow: 0 4px 8px rgba(0,0,0,0.15);
-  }
-  .card-header {
-    padding: 1rem 1.5rem;
-    margin: -1.5rem -1.5rem 1rem -1.5rem;
-    background-color: rgba(0,0,0,0.03);
-    border-bottom: 1px solid rgba(0,0,0,0.08);
-    border-radius: 8px 8px 0 0;
-  }
-  .card-body {
-    padding: 0;
-  }
-  .card-footer {
-    padding: 1rem 1.5rem;
-    margin: 1rem -1.5rem -1.5rem -1.5rem;
-    background-color: rgba(0,0,0,0.03);
-    border-top: 1px solid rgba(0,0,0,0.08);
-    border-radius: 0 0 8px 8px;
-  }
-  
-  /* Navbar */
-  .navbar {
-    background: #2c3e50;
-    color: #ecf0f1;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 10px 20px;
-    position: relative;
-  }
-  .navbar .logo {
-    font-size: 1.8em;
-    text-decoration: none;
-    color: #ecf0f1;
-  }
-  .navbar .nav-links {
-    display: flex;
-    gap: 15px;
-  }
-  .navbar .nav-links a {
-    text-decoration: none;
-    color: #bdc3c7;
-    padding: 8px 12px;
-    transition: background 0.3s, color 0.3s;
-    border-radius: 4px;
-  }
-  .navbar .nav-links a:hover,
-  .navbar .nav-links a.active {
-    background: #34495e;
-    color: #ecf0f1;
-  }
-  
-  /* Hamburger Menu for Mobile */
-  .nav-toggle {
-    display: none;
-  }
-  .nav-toggle-label {
-    display: none;
-    cursor: pointer;
-  }
-  .nav-toggle-label span,
-  .nav-toggle-label span::before,
-  .nav-toggle-label span::after {
-    display: block;
-    background: #ecf0f1;
-    height: 3px;
-    width: 25px;
-    border-radius: 3px;
-    position: relative;
-    transition: all 0.3s ease;
-  }
-  .nav-toggle-label span::before,
-  .nav-toggle-label span::after {
-    content: '';
-    position: absolute;
-  }
-  .nav-toggle-label span::before {
-    top: -8px;
-  }
-  .nav-toggle-label span::after {
-    top: 8px;
-  }
-  @media (max-width: 768px) {
-    .nav-links {
-      position: absolute;
-      top: 100%;
-      right: 0;
-      background: #2c3e50;
-      flex-direction: column;
-      width: 200px;
-      transform: translateY(-200%);
-      transition: transform 0.3s ease;
-    }
-    .nav-links a {
-      padding: 15px;
-      border-bottom: 1px solid #34495e;
-    }
-    .nav-toggle:checked ~ .nav-links {
-      transform: translateY(0);
-    }
-    .nav-toggle {
-      display: block;
-    }
-    .nav-toggle-label {
-      display: block;
-    }
-  }
-  
-  /* Enhanced Masonry Gallery Layout */
-  .gallery {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    gap: 15px;
-    margin-bottom: 20px;
-  }
-  .gallery-item {
-    position: relative;
-    overflow: hidden;
-    border-radius: 8px;
-    transition: box-shadow 0.3s ease;
-    height: 150px; /* Fixed height for consistency */
-    content-visibility: auto; /* Optimize rendering */
-    contain-intrinsic-size: 150px; /* Provide size hint for browser */
-    will-change: transform; /* Hint for GPU acceleration */
-  }
-  .gallery-item:hover {
-    box-shadow: 0 4px 10px rgba(0,0,0,0.2);
-  }
-  .img-container {
-    height: 100%;
-    width: 100%;
-    overflow: hidden;
-    position: relative;
-  }
-  .img-container img {
-    width: 100%;
-    height: 100%;
-    display: block;
-    object-fit: cover;
-    cursor: pointer;
-    opacity: 0; /* Start invisible */
-    transition: opacity 0.3s ease-in; /* Smooth fade-in */
-  }
-  .img-container img.loaded {
-    opacity: 1; /* Fade in when loaded */
-  }
-  /* Add GPU acceleration for smoother scrolling */
-  .gallery {
-    transform: translateZ(0);
-    /* Keep existing styles */
-  }
-  
-  /* Tag filtering system */
-  .gallery-filters {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-bottom: 1.5rem;
-  }
-  .tag-filter {
-    background-color: #f0f2f5;
-    border: 1px solid #ddd;
-    border-radius: 20px;
-    padding: 0.3rem 0.8rem;
-    font-size: 0.9rem;
-    cursor: pointer;
-    transition: all 0.2s ease;
-  }
-  .tag-filter:hover {
-    background-color: #e0e2e5;
-  }
-  .tag-filter.active {
-    background-color: #28a745;
-    color: white;
-    border-color: #28a745;
-  }
-  
-  /* Tag box styling for info modal */
-  .tag-box {
-    display: inline-block;
-    background-color: #e9ecef;
-    border-radius: 4px;
-    padding: 4px 8px;
-    margin: 4px;
-    font-size: 0.9em;
-    transition: background-color 0.2s;
-  }
-  .tag-box:hover {
-    background-color: #d9dcdf;
-  }
-  .tag-remove {
-    margin-left: 4px;
-    cursor: pointer;
-    font-weight: bold;
-    color: #dc3545;
-  }
-  .tag-remove:hover {
-    color: #bd2130;
-  }
-  
-  /* Current image in the top section scaled down */
-  .current-image-container img,
-  .last-sent-img {
-    max-width: 100%;
-    max-height: 300px;
-    width: auto;
-    height: auto;
-    margin: 0 auto;
-    display: block;
-    object-fit: contain;
-  }
-  
-  /* Overlay for gallery items */
-  .overlay {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: rgba(0,0,0,0.5);
-    opacity: 0;
-    transition: opacity 0.3s ease;
-    border-radius: 8px;
-    z-index: 5;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    pointer-events: none; /* Allow clicks to pass through to the buttons */
-  }
-  .overlay > * {
-    pointer-events: auto; /* But enable pointer events for direct children */
-  }
-  .img-container:hover .overlay {
-    opacity: 1;
-  }
-  /* Crop icon at top left */
-  .crop-icon {
-    position: absolute;
-    top: 5px;
-    left: 5px;
-    width: 30px;
-    height: 30px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: #fff;
-    background: rgba(0,0,0,0.5);
-    border-radius: 50%;
-    cursor: pointer;
-    z-index: 10;
-  }
-  .crop-icon:hover {
-    background: rgba(0,0,0,0.7);
-  }
-  /* Trash (delete) icon at top right, smaller size */
-  .delete-icon {
-    position: absolute;
-    top: 5px;
-    right: 5px;
-    width: 24px;
-    height: 24px;
-    cursor: pointer;
-    z-index: 10;
-    color: #fff;
-    font-size: 20px;
-  }
-  
-  /* Favorite (heart) icon centered at top */
-  .favorite-icon {
-    position: absolute;
-    top: 5px;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 24px;
-    height: 24px;
-    cursor: pointer;
-    z-index: 10;
-    color: #fff;
-    font-size: 20px;
-  }
-  /* Position buttons within overlay */
-  .overlay .send-button {
-    position: absolute !important; /* Changed from relative to absolute for better centering */
-    background-color: #28a745 !important; /* Use !important to override any other styles */
-    color: #fff !important;
-    border: none !important;
-    padding: 6px 10px !important;
-    border-radius: 4px !important;
-    cursor: pointer !important;
-    transition: background-color 0.3s ease !important;
-    z-index: 10 !important; /* Increased z-index to ensure it's clickable */
-    margin-bottom: 0 !important; /* Reset margin */
-    width: 70px !important;
-    text-align: center !important;
-    font-size: 0.9em !important;
-    /* Center the send button */
-    left: 50% !important;
-    top: 40% !important; /* Position from the top instead of using margin */
-    transform: translateX(-50%) !important;
-    pointer-events: auto !important; /* Ensure clicks are registered */
-  }
-  .overlay .send-button:hover {
-    background-color: #218838 !important; /* Use !important to override any other styles */
-    /* No transform scale to prevent movement */
-    transform: translateX(-50%) !important;
-    box-shadow: 0 4px 10px rgba(0,0,0,0.2) !important;
-  }
-  
-  .overlay .info-button {
-    position: absolute !important; /* Changed from relative to absolute for better centering */
-    background-color: #007bff !important; /* Changed from #17a2b8 to blue, with !important */
-    color: #fff !important;
-    border: none !important;
-    padding: 6px 10px !important;
-    border-radius: 4px !important;
-    cursor: pointer !important;
-    transition: background-color 0.3s ease !important;
-    z-index: 10 !important; /* Increased z-index to ensure it's clickable */
-    width: 70px !important;
-    text-align: center !important;
-    font-size: 0.9em !important;
-    /* Position the info button below the send button with more space */
-    margin-top: 0 !important; /* Reset margin */
-    /* Center the info button like the send button */
-    left: 50% !important;
-    top: 75% !important; /* Moved further down from 60% to 75% to prevent overlap */
-    transform: translateX(-50%) !important;
-    pointer-events: auto !important; /* Ensure clicks are registered */
-  }
-  .overlay .info-button:hover {
-    background-color: #0069d9 !important; /* Darker blue on hover, with !important */
-    /* No transform scale to prevent movement */
-    transform: translateX(-50%) !important;
-    box-shadow: 0 4px 10px rgba(0,0,0,0.2) !important;
-  }
-  
-  /* Lightbox Modal for Image Preview */
-  .lightbox-modal {
-    display: none;
-    position: fixed;
-    z-index: 4000;
-    left: 0;
-    top: 0;
-    width: 100%;
-    height: 100%;
-    overflow: auto;
-    background-color: rgba(0,0,0,0.9);
-  }
-  .lightbox-content {
-    margin: auto;
-    display: block;
-    max-width: 90%;
-    max-height: 80%;
-    animation: zoomIn 0.3s;
-  }
-  @keyframes zoomIn {
-    from { transform: scale(0.8); opacity: 0; }
-    to { transform: scale(1); opacity: 1; }
-  }
-  .lightbox-close {
-    position: absolute;
-    top: 20px;
-    right: 35px;
-    color: #f1f1f1;
-    font-size: 40px;
-    font-weight: bold;
-    transition: 0.3s;
-    cursor: pointer;
-  }
-  .lightbox-close:hover,
-  .lightbox-close:focus {
-    color: #bbb;
-  }
-  #lightboxCaption {
-    text-align: center;
-    color: #ccc;
-    padding: 10px 0;
-  }
-  
-  /* Progress Popup (Overlay) */
-  .popup {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    background: rgba(255,255,255,0.95);
-    border: 2px solid #ccc;
-    padding: 30px;
-    box-shadow: 0 4px 10px rgba(0,0,0,0.3);
-    z-index: 10000;
-    text-align: center;
-    font-size: 1.5em;
-    display: none;
-    border-radius: 8px;
-    animation: popupFade 0.5s ease;
-  }
-  @keyframes popupFade {
-    from { opacity: 0; transform: translate(-50%, -50%) scale(0.8); }
-    to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
-  }
-  
-  /* Progress Bar (within upload form) */
-  .progress-container {
-    width: 60%;
-    margin: 20px auto;
-    background: #ddd;
-    border-radius: 5px;
-    display: none;
-  }
-  .progress-bar {
-    width: 0%;
-    height: 30px;
-    background: #28a745;
-    border-radius: 5px;
-    transition: width 0.4s ease;
-    color: #fff;
-    line-height: 30px;
-    font-size: 1em;
-    text-align: center;
-  }
-  
-  /* Custom modal for settings page - renamed to avoid conflicts with Bootstrap */
-  .custom-modal {
-    display: none;
-    position: fixed;
-    z-index: 3000;
-    left: 0;
-    top: 0;
-    width: 100%;
-    height: 100%;
-    background-color: rgba(0,0,0,0.7);
-    padding: 20px;
-  }
-  /* We're removing custom modal-content styling to rely on Bootstrap's default implementation */
-  .close {
-    position: absolute;
-    top: 10px;
-    right: 15px;
-    font-size: 1.5em;
-    color: #333;
-    cursor: pointer;
-  }
-  
-  /* Buttons */
-  input[type="submit"],
-  button,
-  .primary-btn,
-  .btn,
-  .advanced-button,
-  .edit-button,
-  .field-save-btn {
-    background: linear-gradient(to right, #28a745, #218838);
-    border: none;
-    color: #fff;
-    padding: 10px 15px;
-    border-radius: 4px;
-    cursor: pointer;
-    font-size: 1em;
-    transition: transform 0.3s ease, box-shadow 0.3s ease, background 0.3s ease;
-    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-  }
-  
-  /* Gallery buttons have their own specific styling */
-  .overlay .send-button {
-    /* Send button specific styling */
-    background-color: #28a745 !important;
-    background-image: none !important;
-    padding: 6px 10px !important;
-    font-size: 0.9em !important;
-    transition: background-color 0.3s ease, box-shadow 0.3s ease !important;
-  }
-  
-  .overlay .info-button {
-    /* Info button specific styling */
-    background-color: #007bff !important;
-    background-image: none !important;
-    padding: 6px 10px !important;
-    font-size: 0.9em !important;
-    transition: background-color 0.3s ease, box-shadow 0.3s ease !important;
-  }
-  input[type="submit"]:hover,
-  button:hover:not(.overlay .send-button):not(.overlay .info-button),
-  .primary-btn:hover,
-  .btn:hover,
-  .advanced-button:hover,
-  .edit-button:hover,
-  .field-save-btn:hover {
-    background: linear-gradient(to right, #218838, #1e7e34);
-    transform: scale(1.05);
-    box-shadow: 0 4px 10px rgba(0,0,0,0.2);
-  }
-  
-  /* Override hover styles for gallery buttons to prevent movement */
-  .overlay .info-button:hover {
-    background-color: #0069d9 !important; /* Explicitly set the hover color */
-    transform: translateX(-50%) !important; /* Keep centered without scaling */
-    box-shadow: 0 4px 10px rgba(0,0,0,0.2) !important;
-  }
-  
-  .overlay .send-button:hover {
-    background-color: #218838 !important; /* Explicitly set the hover color */
-    transform: translateX(-50%) !important; /* Keep centered without scaling */
-    box-shadow: 0 4px 10px rgba(0,0,0,0.2) !important;
-  }
-  
-  /* Form Elements */
-  input[type="text"],
-  input[type="password"],
-  select {
-    width: 100%;
-    padding: 10px;
-    margin: 10px 0;
-    border: 1px solid #ccc;
-    border-radius: 4px;
-  }
-  label {
-    font-weight: bold;
-  }
-  
-  /* Calendar Table */
-  .calendar {
-    width: 100%;
-    border-collapse: collapse;
-    margin-top: 20px;
-  }
-  .calendar th,
-  .calendar td {
-    border: 1px solid #ddd;
-    padding: 8px;
-    text-align: center;
-  }
-  .calendar th {
-    background: #f8f8f8;
-  }
-  .calendar .droppable.over {
-    background: #dff0d8;
-  }
-  
-  /* Footer */
-  .footer {
-    text-align: center;
-    padding: 15px;
-    background: #2c3e50;
-    color: #bdc3c7;
-    width: 100%;
-    /* Position is controlled by the page-specific styles */
-  }
-  
-  /* Accessibility Enhancements */
-  a:focus,
-  button:focus,
-  input:focus {
-    outline: 2px solid #2980b9;
-    outline-offset: 2px;
-  }
+.fav-btn.on { color: #ffc107; opacity: 1; }
+.fav-btn:hover { opacity: 1; }
+.tags { min-height: 1.4rem; }
+.tag {
+  display: inline-block; margin: 0 .2rem .2rem 0; padding: .05rem .45rem;
+  border-radius: 1rem; background: #e7f1ff; color: #0a58ca; font-size: .75rem;
+}
+.tag-lg { font-size: .85rem; padding: .15rem .3rem .15rem .6rem; }
+.tag-lg button { border: 0; background: none; color: inherit; padding: 0 .2rem; line-height: 1; }
+.tag-editor { min-height: 2rem; }
+.search-box { max-width: 26rem; }
+.details-image { max-width: 100%; max-height: 70vh; border-radius: .5rem; background: #e9ecef; }
+
+/* ---- Now showing ---- */
+.now-showing { display: flex; gap: .75rem; overflow-x: auto; padding-bottom: .25rem; }
+.now-card {
+  display: flex; align-items: center; gap: .6rem; min-width: 14rem; max-width: 18rem;
+  padding: .5rem; border: 2px solid transparent; border-radius: .6rem; background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .08); text-align: left;
+}
+.now-card.is-target { border-color: var(--bs-primary); }
+.now-card > div:last-child { min-width: 0; }
+.now-thumb {
+  flex: 0 0 4rem; height: 3rem; border-radius: .35rem; background: #e9ecef;
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.now-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.status-dot {
+  display: inline-block; width: .55rem; height: .55rem; margin-right: .35rem;
+  border-radius: 50%; background: #adb5bd; vertical-align: middle;
+}
+.status-dot.on { background: #198754; }
+
+/* ---- Upload ---- */
+.drop-overlay {
+  position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center;
+  background: rgba(13, 110, 253, .15); border: 4px dashed var(--bs-primary);
+  color: var(--bs-primary); font-size: 1.4rem; text-align: center; pointer-events: none;
+}
+.drop-overlay.d-none { display: none !important; }
+
+/* ---- Crop editor ---- */
+.crop-stage { height: 65vh; background: #212529; border-radius: .5rem; overflow: hidden; }
+.crop-stage img { display: block; max-width: 100%; }
+.crop-preview-box {
+  width: 100%; min-height: 6rem; border-radius: .35rem; background: #e9ecef;
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.crop-preview-box canvas { display: block; max-width: 100%; }
+
+/* ---- Settings ---- */
+.device-card { border-left: 5px solid #3b82f6; }
+
+/* ---- Schedule ---- */
+.selected-picture {
+  display: flex; align-items: center; gap: .75rem; min-height: 3.5rem;
+  padding: .4rem; border: 1px dashed #ced4da; border-radius: .5rem;
+}
+.selected-picture img { width: 4rem; height: 3rem; object-fit: cover; border-radius: .3rem; }
+.picker-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); gap: .5rem;
+  max-height: 18rem; overflow-y: auto;
+}
+.picker-item {
+  border: 2px solid transparent; border-radius: .4rem; padding: 0; background: #fff;
+  overflow: hidden; text-align: center; font-size: .7rem;
+}
+.picker-item img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: #e9ecef; }
+.picker-item span { display: block; padding: .15rem .25rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.picker-item.active { border-color: var(--bs-primary); box-shadow: 0 0 0 .15rem rgba(13, 110, 253, .25); }
+
+.fc { --fc-today-bg-color: rgba(13, 110, 253, .06); }
+.fc a { color: inherit; text-decoration: none; }
+.fc .fc-event { cursor: pointer; }
+.fc-inky { display: flex; gap: .3rem; overflow: hidden; font-size: .75rem; line-height: 1.2; }
+.fc-inky img { width: 2rem; height: 1.5rem; object-fit: cover; border-radius: .2rem; flex: none; }
+.fc-inky-text { overflow: hidden; }
+.fc-inky-device { opacity: .85; font-size: .7rem; }
+.fc-list .fc-inky { color: inherit; }
+.fc .is-done { opacity: .55; }
+.fc .has-error { outline: 2px solid #dc3545; }
+
+@media (max-width: 575.98px) {
+  .crop-stage { height: 50vh; }
+}

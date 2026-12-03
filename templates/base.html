@@ -1,275 +1,84 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>{% block title %}InkyDocker{% endblock %}</title>
-    <!-- Favicon -->
-    <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='favicon_io/apple-touch-icon.png') }}">
-    <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='favicon_io/favicon-32x32.png') }}">
-    <link rel="icon" type="image/png" sizes="16x16" href="{{ url_for('static', filename='favicon_io/favicon-16x16.png') }}">
-    <link rel="manifest" href="{{ url_for('static', filename='favicon_io/site.webmanifest') }}">
-    <link rel="shortcut icon" href="{{ url_for('static', filename='favicon_io/favicon.ico') }}">
-    <!-- Bootstrap 5 CSS -->
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <!-- Custom CSS (after Bootstrap to allow overrides) -->
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-    <!-- FontAwesome for icons -->
-    <link rel="stylesheet"
-          href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"
-          crossorigin="anonymous"
-          referrerpolicy="no-referrer" />
-    <!-- Cropper.js CSS -->
-    <link rel="stylesheet"
-          href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.2/cropper.min.css"
-          crossorigin="anonymous"
-          referrerpolicy="no-referrer" />
-    <style>
-      /* Bootstrap 5 compatible sticky footer */
-      html, body {
-        height: 100%;
-      }
-      .wrapper {
-        min-height: 100vh;
-        display: flex;
-        flex-direction: column;
-      }
-      .main-content-wrapper {
-        flex: 1;
-      }
-      .footer {
-        flex-shrink: 0;
-      }
-      
-      /* Lazy loading styles with fade-in animation */
-      img.lazy {
-        transition: opacity 0.5s ease-in-out;
-        opacity: 0;
-      }
-      img.lazy.loaded {
-        opacity: 1;
-      }
-      
-      /* Fade-in animation for images */
-      @keyframes fadeIn {
-        from { opacity: 0; }
-        to { opacity: 1; }
-      }
-      
-      .fade-in {
-        animation: fadeIn 0.5s ease-in-out;
-      }
-      
-      /* Bootstrap 5 enhancements */
-      .card {
-        transition: transform 0.2s, box-shadow 0.2s;
-        border-radius: 0.5rem;
-      }
-      .card:hover {
-        transform: translateY(-5px);
-        box-shadow: 0 10px 20px rgba(0,0,0,0.1);
-      }
-      
-      /* Improved button styles */
-      .btn {
-        transition: all 0.2s;
-      }
-      .btn:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 4px 8px rgba(0,0,0,0.1);
-      }
-      
-      /* Improved gallery item styles */
-      .gallery-item {
-        transition: all 0.3s ease;
-        border-radius: 0.5rem;
-        overflow: hidden;
-      }
-      .gallery-item:hover {
-        transform: scale(1.03);
-        box-shadow: 0 10px 20px rgba(0,0,0,0.15);
-        z-index: 1;
-      }
-      
-      /* Enhanced skeleton loading placeholder with pulse effect */
-      .placeholder-img {
-        background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
-        background-size: 200% 100%;
-        animation: loading-animation 1.5s infinite;
-      }
-      
-      /* Pulse animation for image placeholders */
-      @keyframes pulse {
-        0% { opacity: 0.6; }
-        50% { opacity: 0.8; }
-        100% { opacity: 0.6; }
-      }
-      
-      /* Apply pulse animation to lazy images that haven't loaded yet */
-      img.lazy:not(.loaded) {
-        animation: pulse 1.5s infinite ease-in-out;
-        background-color: #f0f0f0;
-        min-height: 100px;
-      }
-      
-      @keyframes loading-animation {
-        0% {
-          background-position: 200% 0;
-        }
-        100% {
-          background-position: -200% 0;
-        }
-      }
-    </style>
-    {% block head %}{% endblock %}
-  </head>
-  <body>
-    <div class="wrapper">
-      <!-- Bootstrap 5 Navbar -->
-      <nav class="navbar navbar-expand-lg navbar-dark bg-dark" role="navigation" aria-label="Main Navigation">
-        <div class="container">
-          <a href="{{ url_for('image.upload_file') }}" class="navbar-brand">InkyDocker</a>
-          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav"
-            aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
-            <span class="navbar-toggler-icon"></span>
-          </button>
-          <div class="collapse navbar-collapse" id="navbarNav">
-            <ul class="navbar-nav ms-auto">
-              <li class="nav-item">
-                <a class="nav-link {% if request.endpoint.startswith('image.') %}active{% endif %}" href="{{ url_for('image.upload_file') }}">Gallery</a>
-              </li>
-              <li class="nav-item">
-                <a class="nav-link {% if request.endpoint.startswith('schedule.') %}active{% endif %}" href="{{ url_for('schedule.schedule_page') }}">Schedule</a>
-              </li>
-              <li class="nav-item">
-                <a class="nav-link {% if request.endpoint.startswith('browserless.') %}active{% endif %}" href="{{ url_for('browserless.browserless_page') }}">Browserless</a>
-              </li>
-              <li class="nav-item">
-                <a class="nav-link {% if request.endpoint.startswith('settings.') %}active{% endif %}" href="{{ url_for('settings.settings') }}">Settings</a>
-              </li>
-            </ul>
-          </div>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>{% block title %}InkyDocker{% endblock %} · InkyDocker</title>
+  <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='favicon_io/apple-touch-icon.png') }}">
+  <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='favicon_io/favicon-32x32.png') }}">
+  <link rel="manifest" href="{{ url_for('static', filename='favicon_io/site.webmanifest') }}">
+  <link href="{{ url_for('static', filename='vendor/bootstrap/bootstrap.min.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='vendor/bootstrap-icons/bootstrap-icons.min.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='vendor/cropperjs/cropper.min.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='style.css') }}" rel="stylesheet">
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <nav class="navbar navbar-expand-md navbar-dark bg-dark sticky-top">
+    <div class="container-xl">
+      <a class="navbar-brand fw-semibold" href="{{ url_for('pages.gallery') }}"><i class="bi bi-easel2 me-1"></i>InkyDocker</a>
+      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav" aria-label="Menu">
+        <span class="navbar-toggler-icon"></span>
+      </button>
+      <div class="collapse navbar-collapse" id="mainNav">
+        <ul class="navbar-nav me-auto">
+          {% for key, label, icon in [('gallery', 'Gallery', 'images'), ('screenshots', 'Screenshots', 'globe2'),
+                                      ('schedule', 'Schedule', 'calendar-week'), ('settings', 'Settings', 'gear')] %}
+          <li class="nav-item">
+            <a class="nav-link {% if page == key %}active{% endif %}" href="{{ url_for('pages.' + key) }}">
+              <i class="bi bi-{{ icon }} me-1"></i>{{ label }}</a>
+          </li>
+          {% endfor %}
+        </ul>
+        <div class="align-items-center gap-2 my-2 my-md-0 {{ 'd-flex' if devices else 'd-none' }}" id="targetDeviceBox"
+             title="Pictures are sent to this display">
+          <label for="targetDevice" class="text-white-50 small text-nowrap mb-0"><i class="bi bi-display"></i> Send to</label>
+          <select id="targetDevice" class="form-select form-select-sm bg-dark text-white border-secondary" style="min-width: 10rem"></select>
         </div>
-      </nav>
-      
-      <!-- Flask Flash Messages (hidden, processed by JavaScript) -->
-      <div id="flask-flash-messages" data-messages='{{ get_flashed_messages(with_categories=true)|tojson }}' style="display:none;"></div>
-
-      <!-- Main Content -->
-      <div class="main-content-wrapper">
-        {% block content %}{% endblock %}
+        {% if login_enabled %}
+        <form method="post" action="{{ url_for('pages.logout') }}" class="ms-md-3">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-sm btn-outline-light" type="submit"><i class="bi bi-box-arrow-right"></i> Log out</button>
+        </form>
+        {% endif %}
       </div>
-      
-      <!-- Bootstrap 5 Footer -->
-      <footer class="footer bg-dark text-light text-center py-3">
-        <div class="container">
-          <p class="mb-0">© 2025 InkyDocker | Built with AI by Me</p>
-        </div>
-      </footer>
     </div>
-    
-    <!-- Bootstrap 5 JS Bundle (includes Popper) -->
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-    <!-- Cropper.js JS -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.2/cropper.min.js"
-            crossorigin="anonymous"
-            referrerpolicy="no-referrer"></script>
-    <!-- Centralized Notification System -->
-    <script src="{{ url_for('static', filename='notifications.js') }}"></script>
-    <!-- CSRF Token Setup for AJAX requests -->
-    <script>
-      // Set up CSRF token for all AJAX requests
-      document.addEventListener('DOMContentLoaded', function() {
-        const csrfToken = document.querySelector('meta[name="csrf-token"]').getAttribute('content');
+  </nav>
 
-        // Add CSRF token to all fetch requests
-        const originalFetch = window.fetch;
-        window.fetch = function(url, options) {
-          options = options || {};
-          options.headers = options.headers || {};
+  <main class="container-xl py-4">
+    {% block content %}{% endblock %}
+  </main>
 
-          // Add CSRF token to POST, PUT, DELETE requests
-          if (options.method && ['POST', 'PUT', 'DELETE', 'PATCH'].includes(options.method.toUpperCase())) {
-            if (options.headers instanceof Headers) {
-              options.headers.append('X-CSRFToken', csrfToken);
-            } else {
-              options.headers['X-CSRFToken'] = csrfToken;
-            }
-          }
+  <!-- Toasts -->
+  <div class="toast-container position-fixed bottom-0 end-0 p-3" id="toasts"></div>
 
-          return originalFetch(url, options);
-        };
+  <!-- Confirm dialog -->
+  <div class="modal fade" id="confirmModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <div class="modal-header"><h5 class="modal-title" id="confirmTitle">Are you sure?</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+        <div class="modal-body" id="confirmBody"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button type="button" class="btn btn-primary" id="confirmOk">OK</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
-        // Add CSRF token to all XMLHttpRequest
-        const originalOpen = XMLHttpRequest.prototype.open;
-        XMLHttpRequest.prototype.open = function(method, url) {
-          this._method = method;
-          return originalOpen.apply(this, arguments);
-        };
+  {% include "partials/crop_modal.html" %}
 
-        const originalSend = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.send = function() {
-          if (this._method && ['POST', 'PUT', 'DELETE', 'PATCH'].includes(this._method.toUpperCase())) {
-            this.setRequestHeader('X-CSRFToken', csrfToken);
-          }
-          return originalSend.apply(this, arguments);
-        };
-      });
-    </script>
-    <!-- Global Lazy Loading -->
-    <script>
-      document.addEventListener('DOMContentLoaded', function() {
-        // Initialize lazy loading for all images with the lazy class
-        if ('IntersectionObserver' in window) {
-          const lazyImageObserver = new IntersectionObserver((entries, observer) => {
-            entries.forEach(entry => {
-              if (entry.isIntersecting) {
-                const lazyImage = entry.target;
-                if (lazyImage.dataset.src) {
-                  // Set up the onload handler before changing src
-                  lazyImage.onload = function() {
-                    // Add loaded class for fade-in effect
-                    lazyImage.classList.add('loaded');
-                    // Add fade-in class for additional animation
-                    lazyImage.classList.add('fade-in');
-                    // Remove the onload handler to prevent memory leaks
-                    this.onload = null;
-                  };
-                  
-                  // Set the src to trigger loading
-                  lazyImage.src = lazyImage.dataset.src;
-                  lazyImageObserver.unobserve(lazyImage);
-                }
-              }
-            });
-          });
-
-          // Observe all images with the 'lazy' class
-          document.querySelectorAll('img.lazy').forEach(lazyImage => {
-            lazyImageObserver.observe(lazyImage);
-          });
-        } else {
-          // Fallback for browsers that don't support IntersectionObserver
-          document.querySelectorAll('img.lazy').forEach(img => {
-            if (img.dataset.src) {
-              // Set up the onload handler before changing src
-              img.onload = function() {
-                // Add loaded class for fade-in effect
-                img.classList.add('loaded');
-                // Add fade-in class for additional animation
-                img.classList.add('fade-in');
-                // Remove the onload handler to prevent memory leaks
-                this.onload = null;
-              };
-              
-              // Set the src to trigger loading
-              img.src = img.dataset.src;
-            }
-          });
-        }
-      });
-    </script>
-    {% block scripts %}{% endblock %}
-  </body>
+  <script>
+    window.INKY = {
+      csrf: document.querySelector('meta[name="csrf-token"]').content,
+      devices: {{ (devices or []) | tojson }},
+    };
+  </script>
+  <script src="{{ url_for('static', filename='vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='vendor/cropperjs/cropper.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
 </html>

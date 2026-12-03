@@ -1,28 +1,31 @@
-<!-- Reusable Crop Modal -->
-<div class="modal fade" id="{{ modal_id }}" tabindex="-1" aria-labelledby="{{ modal_id }}Label" aria-hidden="true">
-  <div class="modal-dialog modal-xl">
+<!-- Shared crop editor (driven by Inky.crop.open in static/js/app.js) -->
+<div class="modal fade" id="cropModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+  <div class="modal-dialog modal-xl modal-dialog-centered">
     <div class="modal-content">
       <div class="modal-header">
-        <h5 class="modal-title" id="{{ modal_id }}Label">{{ title }}</h5>
+        <h5 class="modal-title"><i class="bi bi-crop me-1"></i><span id="cropTitle">Crop</span></h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
       <div class="modal-body">
-        <div id="{{ crop_container_id }}" class="text-center">
-          <img id="{{ crop_image_id }}" src="" alt="Image to crop" style="max-width: 100%;">
+        <div class="row g-3">
+          <div class="col-lg-9">
+            <div class="crop-stage"><img id="cropImage" alt=""></div>
+          </div>
+          <div class="col-lg-3">
+            <label class="form-label small text-muted mb-1" for="cropDevice">Shape for display</label>
+            <select id="cropDevice" class="form-select form-select-sm mb-3"></select>
+            <div class="small text-muted mb-1">Preview</div>
+            <div class="crop-preview-box mb-2"><canvas id="cropPreview"></canvas></div>
+            <p class="small text-muted mb-0" id="cropHint">Drag the box to choose what the display shows.
+              Scroll to zoom.</p>
+          </div>
         </div>
       </div>
       <div class="modal-footer">
-        <div class="me-auto">
-          <label for="{{ resolution_select_id }}" class="form-label me-2">Display Resolution:</label>
-          <select id="{{ resolution_select_id }}" class="form-select form-select-sm d-inline-block w-auto">
-            <option value="800x600">800x600</option>
-            <option value="1024x758">1024x758</option>
-            <option value="1448x1072">1448x1072</option>
-            <option value="1200x825">1200x825</option>
-          </select>
-        </div>
-        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-        <button type="button" class="btn btn-primary" id="{{ save_crop_id }}">Save Crop</button>
+        <button type="button" class="btn btn-outline-danger me-auto" id="cropReset">
+          <i class="bi bi-arrow-counterclockwise"></i> Use automatic crop</button>
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-primary" id="cropSave"><i class="bi bi-check-lg"></i> Save crop</button>
       </div>
     </div>
   </div>

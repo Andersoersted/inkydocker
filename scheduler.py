@@ -1,211 +1,66 @@
 #!/usr/bin/env python3
 """
-Dedicated scheduler process for InkyDocker.
+Scheduler process: sends scheduled pictures and keeps display status up to date.
 
-The scheduler is responsible for:
-1. Running scheduled image sends based on the schedule in the database
-2. Periodically checking device online status
+Runs as its own process (see supervisord.conf). All state lives in the
+database, so restarting it never loses or duplicates events.
 """
-
-import sys
 import logging
-import warnings
-from utils.init import setup_multiprocessing
+import signal
+import sys
+import time
 
-# Suppress warnings
-warnings.filterwarnings("ignore", category=FutureWarning)
-warnings.filterwarnings("ignore", message=".*torch.distributed.reduce_op.*")
+from app import app
+from models import Device, db
+from services import devices
+from services.schedule import run_due_events
 
-# Set multiprocessing start method to 'spawn'
-setup_multiprocessing()
+TICK_SECONDS = 30
+STATUS_EVERY_TICKS = 2  # check displays every minute
 
-from apscheduler.schedulers.background import BackgroundScheduler
-from flask import Flask
-from config import Config
+logging.basicConfig(level=logging.WARNING, stream=sys.stdout,
+                    format="%(asctime)s [scheduler] %(levelname)s %(message)s")
+log = logging.getLogger("scheduler")
+_running = True
 
-# Configure logging with reduced verbosity
-logging.basicConfig(
-    level=logging.WARNING,
-    format='%(asctime)s [%(levelname)s] %(message)s',
-    handlers=[logging.StreamHandler(sys.stdout)]
-)
-logger = logging.getLogger(__name__)
 
-# Initialize scheduler
-scheduler = BackgroundScheduler(
-    job_defaults={
-        'coalesce': True,
-        'max_instances': 1,
-        'misfire_grace_time': 3600
-    },
-    timezone='Europe/Copenhagen'
-)
+def _stop(*_):
+    global _running
+    _running = False
 
-def create_app():
-    """Create a minimal Flask app for the scheduler context"""
-    app = Flask(__name__)
-    app.config.from_object(Config)
-    
-    # Initialize database
-    from models import db
-    db.init_app(app)
-    
-    return app
 
-def load_scheduled_events(app):
-    """Load all scheduled events from the database and schedule them."""
-    with app.app_context():
-        from tasks import send_scheduled_image
-        from models import ScheduleEvent, db
-        import datetime
-        import pytz
-        import os
-        
-        try:
-            # Clear existing scheduled events
-            for job in scheduler.get_jobs():
-                if job.id.startswith('event_'):
-                    job.remove()
-            
-            # Load events from database
-            events = ScheduleEvent.query.filter_by(sent=False).all()
-            logger.info(f"Loading {len(events)} scheduled events from database")
-            
-            # ENHANCEMENT: Also get recent events that might have been marked as sent incorrectly
-            recent_sent_events = ScheduleEvent.query.filter(
-                ScheduleEvent.sent==True,
-                ScheduleEvent.datetime_str >= (datetime.datetime.now() - datetime.timedelta(hours=6)).isoformat()
-            ).all()
-            logger.info(f"Found {len(recent_sent_events)} recent events marked as sent")
-            
-            # Write to a separate log file for easier debugging
-                # Additional logs for timezone debugging
-                f.write(f"Current time: {datetime.datetime.now()}\n")
-                
-            # Define timezone before using it
-            copenhagen_tz = pytz.timezone('Europe/Copenhagen')
-            
-            copenhagen_tz = pytz.timezone('Europe/Copenhagen')
-            now = datetime.datetime.now(copenhagen_tz)
-            
-            # Define a cutoff time (10 minutes in the past)
-            cutoff_time = now - datetime.timedelta(minutes=10)
-            
-            scheduled_count = 0
-            past_count = 0
-            skipped_count = 0
-            
-            for event in events:
+def refresh_device_status():
+    all_devices = Device.query.all()
+    for device_id, online in devices.check_all(all_devices).items():
+        device = db.session.get(Device, device_id)
+        if device is not None and device.online != online:
+            device.online = online
+            log.warning("%s is now %s", device.friendly_name, "online" if online else "offline")
+    db.session.commit()
+
+
+def main():
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+    log.warning("Scheduler started (time zone %s)", app.config["TIMEZONE"])
+    tick = 0
+    while _running:
+        started = time.monotonic()
+        with app.app_context():
+            for job in (run_due_events, refresh_device_status if tick % STATUS_EVERY_TICKS == 0 else None):
+                if job is None:
+                    continue
                 try:
-                    # Parse the datetime string with enhanced error handling
-                    try:
-                        dt = datetime.datetime.fromisoformat(event.datetime_str)
-                    except ValueError as e:
-                        # Try additional parsing methods if the standard one fails                        # Try removing timezone info and treating as Copenhagen time
-                        if '+' in event.datetime_str:
-                            dt_str = event.datetime_str.split('+')[0]
-                            dt = datetime.datetime.fromisoformat(dt_str)
-                            dt = copenhagen_tz.localize(dt)
-                        else:
-                            # Last resort - try parsing with dateutil
-                            from dateutil import parser
-                            dt = parser.parse(event.datetime_str)
-                            if dt.tzinfo is None:
-                                dt = copenhagen_tz.localize(dt)
-                    
-                    # Ensure the datetime is in Copenhagen timezone
-                    if dt.tzinfo is None:
-                        dt = copenhagen_tz.localize(dt)
-                    else:
-                        dt = dt.astimezone(copenhagen_tz)
-                    
-                    # ENHANCEMENT: More detailed logging of event time information                    # Check if the event is in the future
-                    time_diff = dt - now
-                    time_diff_seconds = time_diff.total_seconds()
-                    
-                    # ENHANCEMENT: More detailed event time comparison
-                    if time_diff_seconds > 0:                        # Schedule the event
-                        scheduler.add_job(
-                            send_scheduled_image,
-                            'date',
-                            run_date=dt,
-                            args=[event.id],
-                            id=f'event_{event.id}',
-                            misfire_grace_time=3600  # Allow misfires up to 1 hour
-                        )
-                        scheduled_count += 1                    else:
-                        # For past events, check if they're older than the cutoff time
-                        if dt < cutoff_time:
-                            # For events older than cutoff, mark as sent without executing
-                            logger.info(f"Event {event.id} is older than 10-minute cutoff ({dt}), marking as sent without executing")
-                            
-                            # Mark as sent
-                            event.sent = True
-                            db.session.commit()
-                            skipped_count += 1
-                        else:
-                            # Only process recent past events (within 10-minute cutoff)
-                            logger.info(f"Event {event.id} is recent past (<10 minutes old, {dt}), executing")
-                            
-                            
-                            try:
-                                # Execute the event directly with better error handling
-                                send_scheduled_image(event.id)
-                                
-                                # Verify if the event was actually processed
-                                refreshed_event = ScheduleEvent.query.get(event.id)
-                                if refreshed_event and not refreshed_event.sent:
-                                    logger.warning(f"Event {event.id} was executed but not marked as sent, marking now")
-                                    refreshed_event.sent = True
-                                    db.session.commit()                            except Exception as exec_error:
-                                logger.error(f"Error executing past event {event.id}: {exec_error}")
-                                    
-                            past_count += 1
-                except Exception as e:
-                    logger.error(f"Error scheduling event {event.id}: {e}")
-            
-            logger.info(f"Scheduled {scheduled_count} events, {past_count} events were in the recent past (<10 minutes old), {skipped_count} older events were skipped")
-            
-        except Exception as e:
-            logger.error(f"Error loading scheduled events: {e}")
+                    job()
+                except Exception:
+                    log.exception("%s failed", job.__name__)
+                    db.session.rollback()
+            db.session.remove()
+        tick += 1
+        # Sleep in small steps so SIGTERM stops us quickly.
+        while _running and time.monotonic() - started < TICK_SECONDS:
+            time.sleep(1)
 
-def start_scheduler(app):
-    """Start the APScheduler with the Flask app context."""
-    with app.app_context():
-        from tasks import fetch_device_metrics
-        
-        # Schedule device metrics check
-        scheduler.add_job(
-            fetch_device_metrics,
-            'interval',
-            seconds=60,
-            id='fetch_device_metrics'
-        )
-        
-        # Schedule event check
-        scheduler.add_job(
-            lambda: load_scheduled_events(app),
-            'interval',
-            seconds=60,
-            id='check_for_new_events'
-        )
-        
-        # Initial load of scheduled events
-        load_scheduled_events(app)
-        
-        # Start the scheduler
-        scheduler.start()
-        logger.info("Scheduler started successfully")
-        
-        # Keep the process running
-        try:
-            import time
-            while True:
-                time.sleep(60)
-        except (KeyboardInterrupt, SystemExit):
-            logger.info("Scheduler shutting down...")
-            scheduler.shutdown()
 
 if __name__ == "__main__":
-    app = create_app()
-    start_scheduler(app)
+    main()

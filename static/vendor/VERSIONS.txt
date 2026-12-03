@@ -1,0 +1,4 @@
+bootstrap-5.3.3:   "license": "MIT",
+bootstrap-icons-1.11.3:   "license": "MIT",
+cropperjs-1.6.2:   "license": "MIT",
+fullcalendar-6.1.15:   "license": "MIT",

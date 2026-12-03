@@ -1,156 +1,113 @@
 # InkyDocker
 
-InkyDocker is a powerful web application for managing and displaying images on e-ink displays. It provides a comprehensive solution for organizing your image collection, automatically tagging images using AI, capturing screenshots from websites, and scheduling image displays on your e-ink devices.
+A small web app for e-ink picture frames (InkyPi-style displays). Upload photos, capture
+website screenshots, and schedule what each display shows. Images are tagged
+automatically so you can search them.
 
-![InkyDocker Screenshot](https://via.placeholder.com/800x450.png?text=InkyDocker+Screenshot)
+## Quick start
 
-## Features
+```bash
+git clone https://github.com/Andersoersted/inkydocker.git
+cd inkydocker
+cp .env.example .env          # optional: set a password, time zone…
+docker compose up -d --build
+```
 
-### 🖼️ Image Management
+Open **http://localhost:5001**, go to **Settings → Add display**, enter the display's IP
+address and click **Connect**. That's it — go to the Gallery and start sending pictures.
 
-- **Image Gallery**: Browse, search, and manage your image collection with an intuitive interface
-- **Batch Upload**: Upload multiple images at once with drag-and-drop support
-- **Image Tagging**: Automatically tag images using AI or add custom tags manually
-- **Favorites**: Mark images as favorites for quick access
-- **Search**: Find images by tags, filenames, or other metadata
+Your data lives in two folders next to `docker-compose.yml`:
 
-### 🤖 AI-Powered Image Tagging
+| Folder    | Contents                                         |
+|-----------|--------------------------------------------------|
+| `images/` | the pictures you upload                          |
+| `data/`   | database, screenshots, thumbnails, secret key    |
 
-- **CLIP Models**: Utilize OpenAI's CLIP models for automatic image tagging
-- **Zero-Shot Classification**: Advanced image understanding without specific training
-- **Customizable Models**: Choose between different models based on your needs:
-  - Small, fast models for quick tagging
-  - Larger, more accurate models for detailed analysis
-- **Adjustable Confidence Thresholds**: Control the precision of automatic tagging
+Back up those two folders and you have everything.
 
-### 📱 E-Ink Display Integration
+## What you can do
 
-- **Multi-Device Support**: Connect and manage multiple e-ink displays
-- **Device Status Monitoring**: Track which devices are online and what they're displaying
-- **Resolution Optimization**: Automatically resize and crop images to match your display's resolution
-- **Orientation Support**: Handle both landscape and portrait display orientations
-- **Direct Sending**: Send images directly to your e-ink displays with a single click
+- **Gallery** – upload (button or drag & drop, including HEIC), search by tag or file
+  name, mark favourites, crop for a display, send with one click. The display chosen in the
+  top bar ("Send to") receives the picture.
+- **Screenshots** – capture any web page (a weather dashboard, a calendar…) through a
+  [Browserless](https://github.com/browserless/browserless) server, crop it, refresh it and
+  send it. Common cookie banners are dismissed automatically.
+- **Schedule** – a calendar of what is sent when. Events can repeat daily, weekly or
+  monthly, and screenshots can be refreshed just before sending. If a display is offline,
+  the send is retried for 15 minutes; repeating events then simply continue next time.
+- **Settings** – add, edit and remove displays (with remote update/reboot/backup) and
+  tune automatic tagging, including a "test tagging" tool.
 
-### 🌐 Screenshot Capture
+### Browserless (only for screenshots)
 
-- **Website Screenshots**: Capture screenshots from any website
-- **Scheduled Refreshes**: Automatically refresh screenshots at specified intervals
-- **Cropping Tools**: Select specific portions of websites to display
-- **Browserless Integration**: Headless browser support for efficient screenshot capture
+```bash
+docker run -d -p 3000:3000 --restart unless-stopped ghcr.io/browserless/chromium
+```
 
-### ⏱️ Scheduling
-
-- **Timed Displays**: Schedule images to be sent to displays at specific times
-- **Recurring Schedules**: Set up daily, weekly, or monthly recurring image displays
-- **Calendar View**: Visualize your scheduled displays in a calendar interface
-- **Flexible Recurrence**: Configure custom recurrence patterns for your needs
-
-### 🔧 Image Processing
-
-- **Smart Cropping**: Intelligently crop images to fit your display's aspect ratio
-- **Manual Cropping**: Fine-tune image crops with an interactive cropping tool
-- **Format Conversion**: Automatic conversion of various image formats (HEIC, RAW, etc.) to compatible formats
-- **Optimization**: Resize and optimize images for e-ink display
-
-### ⚙️ System Features
-
-- **Docker Deployment**: Easy deployment using Docker and Docker Compose
-- **Responsive Design**: Access the application from desktop or mobile devices
-- **API Access**: Programmatic access to all functionality
-- **Logging**: Comprehensive logging for troubleshooting
-
-## Getting Started
-
-### Prerequisites
-
-- Docker and Docker Compose
-- E-ink displays with network connectivity
-- Sufficient storage space for your image collection
-
-### Installation
-
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/yourusername/inkydocker.git
-   cd inkydocker
-   ```
-
-2. Configure your environment:
-   ```bash
-   cp .env.example .env
-   # Edit .env with your configuration
-   ```
-
-3. Build and start the containers:
-   ```bash
-   docker-compose up -d
-   ```
-
-4. Access the web interface at `http://localhost:5001`
+Then enter its address and port on the **Screenshots** page.
 
 ## Configuration
 
-### E-Ink Display Setup
+All settings are optional environment variables (put them in `.env`):
 
-1. Navigate to the Settings page
-2. Click "Add Device"
-3. Enter your device's IP address, display name, and specifications
-4. Click "Save" to add the device
+| Variable                | Default             | Meaning                                         |
+|-------------------------|---------------------|-------------------------------------------------|
+| `APP_PASSWORD`          | *(empty)*           | Require a password to use the web interface     |
+| `TZ`                    | `Europe/Copenhagen` | Time zone for the schedule                      |
+| `MAX_UPLOAD_MB`         | `100`               | Largest upload                                  |
+| `SESSION_COOKIE_SECURE` | `false`             | Set `true` when served over HTTPS               |
+| `SECRET_KEY`            | auto-generated      | Normally created and stored in `data/secret_key`|
 
-### AI Tagging Configuration
+Build options (in `.env` or on the command line):
 
-1. Go to Settings > AI Tagging
-2. Choose your preferred model (small, medium, or large)
-3. Adjust the confidence threshold as needed
-4. Enable or disable Zero-Shot tagging
+| Variable         | Default | Meaning                                                      |
+|------------------|---------|--------------------------------------------------------------|
+| `USE_GPU`        | `false` | `true` installs the CUDA build of PyTorch                    |
+| `PRELOAD_MODELS` | `small` | Tagging models baked into the image (`small medium large`)   |
 
-### Screenshot Configuration
+Models that are not preloaded are downloaded the first time they are used and kept in the
+`models` Docker volume.
 
-1. Navigate to Settings > Screenshots
-2. Configure the browserless settings
-3. Set default refresh intervals if desired
+## Security
 
-## Usage
+InkyDocker is meant for your home network. Write requests are protected against CSRF,
+uploads are validated, and file names cannot escape their folders. If anyone else can reach
+the app, set `APP_PASSWORD`. Do not expose it directly to the internet; use a VPN or a
+reverse proxy with HTTPS.
 
-### Uploading Images
+## How it works
 
-1. Go to the main Gallery page
-2. Click "Upload" or drag and drop images onto the upload area
-3. Wait for the upload and automatic tagging to complete
+One container runs four processes (see `supervisord.conf`):
 
-### Sending Images to Displays
+- **web** – Flask app served by gunicorn on port 5001 (`app.py`, `routes/`)
+- **worker** – Celery worker that tags images with OpenCLIP (`tasks.py`)
+- **scheduler** – sends scheduled pictures and checks display status (`scheduler.py`)
+- **redis** – queue between web and worker
 
-1. Browse your gallery and find an image you want to display
-2. Select the target e-ink display from the dropdown
-3. Click "Send" on the image
-4. The image will be processed and sent to the display
+```
+app.py            app factory, login, error handling
+models.py         database tables (+ automatic upgrade of older databases)
+routes/           HTTP endpoints, one file per page
+services/         the actual work: imaging, devices, sending, schedule, screenshots, tagging
+static/js/        one script per page plus app.js (shared helpers)
+templates/        HTML pages
+tests/            pytest suite with a fake e-ink display
+```
 
-### Capturing Screenshots
+Every picture goes through one pipeline (`services/imaging.render_for_device`): apply your
+crop (or a centred crop), fit the display's shape, resize, and rotate for portrait displays.
 
-1. Navigate to the Screenshots page
-2. Enter the URL of the website you want to capture
-3. Click "Capture"
-4. Once captured, you can crop and send the screenshot like any other image
+### Development
 
-### Scheduling Displays
+```bash
+python -m venv venv && . venv/bin/activate
+pip install -r requirements.txt pytest
+python -m pytest tests          # runs without Redis or a GPU
+redis-server &                  # then, in separate terminals:
+python app.py                   # web interface on :5001
+celery -A celery_app.celery worker --pool=solo
+python scheduler.py
+```
 
-1. Go to the Schedule page
-2. Click on a date/time slot
-3. Select an image and target display
-4. Configure recurrence if desired
-5. Save the schedule
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request.
-
-## License
-
-This project is licensed under the MIT License - see the LICENSE file for details.
-
-## Acknowledgments
-
-- [OpenAI CLIP](https://github.com/openai/CLIP) for image understanding
-- [Flask](https://flask.palletsprojects.com/) web framework
-- [Celery](https://docs.celeryproject.org/) for task processing
-- [Puppeteer](https://pptr.dev/) for screenshot capture
+Upgrading from an older InkyDocker keeps your database: missing columns are added on start.

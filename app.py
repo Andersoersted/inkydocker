@@ -1,124 +1,93 @@
 """
-InkyDocker - Flask application for managing e-ink displays with AI-powered image tagging.
-
-This module initializes the Flask application, registers blueprints, configures Celery,
-and sets up the database with migrations.
+InkyDocker – manage pictures, screenshots and schedules for e-ink displays.
 """
-# Suppress warnings
-import warnings
-warnings.filterwarnings("ignore", category=FutureWarning)
-warnings.filterwarnings("ignore", message=".*torch.distributed.reduce_op.*")
-
-from flask import Flask, send_from_directory, request
-import os
 import logging
+import os
+
+from flask import Flask, jsonify, redirect, render_template, request, session, url_for
+from flask_wtf.csrf import CSRFError, CSRFProtect
+from werkzeug.exceptions import HTTPException
+
 from config import Config
-from models import db
-from flask_migrate import Migrate
-from flask_wtf.csrf import CSRFProtect
-from flask_limiter import Limiter
-from flask_limiter.util import get_remote_address
-import pillow_heif
-from utils.init import setup_multiprocessing
+from models import db, ensure_schema
 
-# Set multiprocessing start method to 'spawn' to fix CUDA issues
-setup_multiprocessing()
+csrf = CSRFProtect()
+PUBLIC_ENDPOINTS = {"pages.login", "pages.healthz", "static"}
 
-# Import celery after setting multiprocessing start method
-from tasks import celery
 
-# Register HEIF opener for Pillow
-pillow_heif.register_heif_opener()
+def wants_json():
+    return request.path.startswith("/api/") or request.is_json
+
 
 def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
+    logging.getLogger("werkzeug").setLevel(logging.WARNING)
 
-    # Configure Flask logging to reduce verbosity
-    app.logger.setLevel(logging.WARNING)
-    logging.getLogger('werkzeug').setLevel(logging.WARNING)
+    for key in ("IMAGE_FOLDER", "DATA_FOLDER", "SCREENSHOTS_FOLDER", "CACHE_FOLDER", "TEMP_FOLDER"):
+        os.makedirs(app.config[key], exist_ok=True)
 
-    # Ensure required folders exist
-    for folder in [app.config['IMAGE_FOLDER'], app.config['THUMBNAIL_FOLDER'], app.config['DATA_FOLDER']]:
-        if not os.path.exists(folder):
-            os.makedirs(folder)
-
-    # Initialize database with migrations
     db.init_app(app)
-    migrate = Migrate(app, db)
-
-    # Initialize CSRF Protection
-    csrf = CSRFProtect(app)
-
-    # Initialize Rate Limiter
-    limiter = Limiter(
-        app=app,
-        key_func=get_remote_address,
-        default_limits=["200 per day", "50 per hour"],
-        storage_uri=app.config['REDIS_URL']
-    )
-
-    # Register blueprints
-    from routes.image_routes import image_bp
-    from routes.device_routes import device_bp
-    from routes.schedule_routes import schedule_bp
-    from routes.settings_routes import settings_bp
-    from routes.device_info_routes import device_info_bp
-    from routes.ai_tagging_routes import ai_bp
-    from routes.browserless_routes import browserless_bp
-    from routes.settings_routes_zero_shot import zero_shot_bp
-
-    app.register_blueprint(image_bp)
-    app.register_blueprint(device_bp)
-    app.register_blueprint(schedule_bp)
-    app.register_blueprint(settings_bp)
-    app.register_blueprint(device_info_bp)
-    app.register_blueprint(ai_bp)
-    app.register_blueprint(browserless_bp)
-    app.register_blueprint(zero_shot_bp)
-
-    # Create database tables if they don't exist
+    csrf.init_app(app)
     with app.app_context():
-        db.create_all()
+        ensure_schema()
 
-    # Configure Celery with Redis settings
-    celery.conf.update(
-        broker_url='redis://localhost:6379/0',
-        result_backend='redis://localhost:6379/0',
-        broker_connection_retry_on_startup=True,
-        result_expires=3600,  # Results expire after 1 hour
-        task_acks_late=True  # Only acknowledge tasks after they are completed
-    )
+    from routes.devices import bp as devices_bp
+    from routes.images import bp as images_bp
+    from routes.pages import bp as pages_bp
+    from routes.schedule import bp as schedule_bp
+    from routes.screenshots import bp as screenshots_bp
+    from routes.settings import bp as settings_bp
 
-    # Add cache control and security headers
+    for blueprint in (pages_bp, images_bp, devices_bp, screenshots_bp, schedule_bp, settings_bp):
+        app.register_blueprint(blueprint)
+
+    @app.before_request
+    def require_login():
+        password = app.config.get("APP_PASSWORD")
+        if not password or request.endpoint in PUBLIC_ENDPOINTS or session.get("authenticated"):
+            return None
+        if wants_json():
+            return jsonify(ok=False, error="Please log in again"), 401
+        return redirect(url_for("pages.login", next=request.full_path))
+
+    @app.context_processor
+    def inject_globals():
+        return {"login_enabled": bool(app.config.get("APP_PASSWORD"))}
+
     @app.after_request
-    def add_headers(response):
-        # Cache control for static files
-        if request.path.startswith('/static/'):
-            response.cache_control.max_age = 604800  # 1 week in seconds
-            response.cache_control.public = True
-
-        # Security headers
-        response.headers['X-Content-Type-Options'] = 'nosniff'
-        response.headers['X-Frame-Options'] = 'SAMEORIGIN'
-        response.headers['X-XSS-Protection'] = '1; mode=block'
-
+    def security_headers(response):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
         return response
 
-    # Serve static files with cache headers
-    @app.route('/static/<path:filename>')
-    def serve_static(filename):
-        response = send_from_directory(app.static_folder, filename)
-        response.cache_control.max_age = 604800  # 1 week in seconds
-        response.cache_control.public = True
-        return response
+    @app.errorhandler(CSRFError)
+    def csrf_error(_exc):
+        message = "Your session has expired. Please reload the page and try again."
+        if wants_json():
+            return jsonify(ok=False, error=message), 400
+        return render_template("error.html", message=message), 400
+
+    @app.errorhandler(HTTPException)
+    def http_error(exc):
+        if wants_json():
+            message = "The file is too large." if exc.code == 413 else exc.description
+            return jsonify(ok=False, error=message), exc.code
+        return exc
+
+    @app.errorhandler(Exception)
+    def unexpected_error(exc):
+        app.logger.exception("Unhandled error on %s", request.path)
+        db.session.rollback()
+        if wants_json():
+            return jsonify(ok=False, error=f"Unexpected error: {exc}"), 500
+        return render_template("error.html", message="Something went wrong. Check the logs for details."), 500
 
     return app
 
+
 app = create_app()
 
-# Make the app available to Celery tasks
-celery.conf.update(app=app)
-
-if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5001, debug=False, threaded=True)
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5001, debug=os.environ.get("FLASK_DEBUG") == "1")
