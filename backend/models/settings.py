@@ -18,7 +18,7 @@ class AppSettings(db.Model):
     browserless_token = db.Column(db.String(256), nullable=True, default="")
 
     ai_enabled = db.Column(db.Boolean, default=True, nullable=False)
-    ai_model = db.Column(db.String(32), default="small", nullable=False)  # small | medium | large
+    ai_model = db.Column(db.String(32), default="medium", nullable=False)  # small | medium | large
     ai_max_tags = db.Column(db.Integer, default=5, nullable=False)
     ai_min_confidence = db.Column(db.Float, default=0.15, nullable=False)
 

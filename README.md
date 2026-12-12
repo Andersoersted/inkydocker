@@ -10,7 +10,7 @@ A clean, modern Docker application for controlling networked e-ink displays (suc
   - **Editorial Note & Date**: Clean typographic card with today's date, headline, and custom message/quote.
   - **RSS News Digest**: Newspaper-style headlines from any RSS or Atom feed.
 - **Display & Crop Studio**: Interactive pan/zoom cropping locked to each display's exact aspect ratio and orientation (landscape or portrait), with **Fill & Crop** and **Fit Whole Image (letterbox matte)** framing saved per display.
-- **Integrated AI Auto-Tagging**: Automatically tags uploaded photos in the background using OpenCLIP (`small` / `medium` / `large`), with one-click retagging and instant tag search.
+- **Integrated AI Auto-Tagging**: Tags uploaded and imported photos locally with a choice of three models. Search the tags or use them in photo playlists.
 - **Effortless Scheduling & Photo Playlists**: Visual 7-day overview + rules supporting One-Time, Daily, Weekly, Monthly, Every-N-Minutes (great for Weather/RSS/Webpages with auto-refresh), and **Photo Rotation Playlists** (filter by favorites or AI tags).
 - **Easy `inky-node` Discovery & Control Panel**: Auto-discover nodes via mDNS, LAN subnet scan, or zero-config self-registration (with a copy-paste setup command & pairing token). Click any connected display to open its live **Node Control Panel** (screen preview, CPU/RAM/disk/temp telemetry, direct image push, clear/info card, orientation, remote update/reboot, and live logs). See [docs/NODE_PROTOCOL.md](docs/NODE_PROTOCOL.md) for the modernized `inky-node` v1 API spec (with legacy `rpiinky` fallback).
 - **Single-Container Simplicity**: React 19 + Vite + Tailwind CSS v4 frontend built into a single lightweight Python 3.12 container—no Redis, Celery, or Supervisor required.
@@ -27,6 +27,24 @@ Open `http://localhost:5001`.
 ### Optional: Webpage Screenshots (Browserless)
 Uncomment the `browserless` service in `docker-compose.yml` (or point **Settings → Browserless URL** to an existing Browserless container).
 
+### Automatic photo tagging
+
+Open **Settings → Automatic AI Photo Tagging** and select a size. Selecting a model saves it immediately and starts a background download. New installs use Medium on first upload if you have not picked a size. Existing installs keep their selected size.
+
+| Size | Model | Download | When to choose it |
+| --- | --- | ---: | --- |
+| Small | [SigLIP 2 Base 256, INT8](https://huggingface.co/onnx-community/siglip2-base-patch16-256-ONNX) | 413 MB | Fast CPU tagging with a vocabulary of 132 everyday subjects and scenes |
+| Medium | [Recognize Anything (RAM)](https://github.com/xinyu1205/recognize-anything) | 902 MB | Recommended for everyday albums with several subjects in each photo |
+| Large | [RAM++](https://arxiv.org/abs/2310.15200) | 1.86 GB | More detailed recognition when the server has memory to spare |
+
+Medium and Large use [ONNX exports with 4,585 labels and individual label thresholds](https://huggingface.co/CannotFindObject/RAM_ONNX/tree/main). Results depend on the photo. Increasing **Minimum match strength** filters weaker matches. The scale is specific to each model. **Max Tags per Photo** limits AI additions.
+
+Only the selected model downloads from Hugging Face. InkyDocker checks file sizes and SHA-256 hashes, then loads the model locally. Photos stay on your server. Keep `/app/data` mounted as in Compose to reuse verified files in `./data/model_cache` after rebuilding or restarting. Switching models keeps previous downloads on disk. A fresh installation needs network access for the first download of each size.
+
+Uploads wait in the background while the model loads. If preparation fails, check the message in Settings and select **Retry**. The queue lives in memory. After a restart, use **Retag All Photos** to reprocess missed uploads or update old AI tags. Retagging keeps manual and Immich album tags. For older photos, the previous AI tags are identified by their generated description.
+
+After upgrading from OpenCLIP, rebuild once with `docker compose up --build -d` to install ONNX Runtime. Subsequent model switches happen in Settings.
+
 ### Optional: Skip AI Tagging Dependencies (Smaller/Faster Build)
 ```bash
 INSTALL_AI=false docker compose up --build -d
@@ -39,7 +57,7 @@ backend/
   app.py                # Flask app factory + React SPA static serving
   config.py             # Environment-driven configuration
   models/               # Clean SQLAlchemy 2.0 models (Device, ContentItem, CropConfig, ScheduleRule, AppSettings)
-  services/             # Image processing, device HTTP client, OpenCLIP background tagger, scheduler, providers/
+  services/             # Image processing, device HTTP client, ONNX background tagger, scheduler, providers/
   api/                  # REST API (/api/v1/devices, /api/v1/content, /api/v1/schedules, /api/v1/settings)
 frontend/               # React 19 + TypeScript + Vite 6 + Tailwind CSS v4 SPA
 tests/                  # Pytest unit & API integration tests

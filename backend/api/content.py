@@ -13,7 +13,7 @@ from werkzeug.utils import secure_filename
 
 from backend.extensions import db
 from backend.models import AppSettings, ContentItem, CropConfig, Device
-from backend.services.ai_tagger import tagging_queue
+from backend.services.ai_tagger import ModelNotReady, tagging_queue
 from backend.services.device_client import DeviceCommunicationError
 from backend.services.display_pipeline import (
     get_crop_for_device,
@@ -301,8 +301,15 @@ def tag_content(content_id: int):
         if result["status"] != "success":
             return jsonify({"error": result.get("message", "Tagging failed")}), 500
         return jsonify({"item": item.to_dict(), "tags": result["tags"]}), 200
+    except ModelNotReady:
+        status = tagging_queue.status()
+        if status["model_error"]:
+            return jsonify({"error": "Model preparation failed. Retry in Settings."}), 503
+        if not tagging_queue.enqueue(content_id, manual=True):
+            return jsonify({"error": "AI tagging is unavailable. Check Settings."}), 503
+        return jsonify({"queued": True, "item": item.to_dict(), "tags": item.tag_list}), 202
     except ImportError:
-        return jsonify({"error": "AI tagging dependencies (torch/open_clip) are not installed."}), 503
+        return jsonify({"error": "AI tagging dependencies are not installed."}), 503
     except Exception as exc:
         return jsonify({"error": str(exc)}), 500
 

@@ -38,7 +38,8 @@ export function CropStudioModal({
   const [croppedPixels, setCroppedPixels] = useState<Area | null>(null)
 
   const [title, setTitle] = useState(item.title)
-  const [tagsText, setTagsText] = useState(item.tags.join(', '))
+  const [draftTags, setDraftTags] = useState<string | null>(null)
+  const tagsText = draftTags ?? item.tags.join(', ')
   const [favorite, setFavorite] = useState(item.favorite)
 
   const [busy, setBusy] = useState<string | null>(null)
@@ -61,10 +62,9 @@ export function CropStudioModal({
   async function saveCropAndMetadata() {
     await api.updateContent(item.id, {
       title,
-      tags: tagsText
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean),
+      ...(draftTags !== null && {
+        tags: draftTags.split(',').map((t) => t.trim()).filter(Boolean),
+      }),
       favorite,
     })
     if (deviceId) {
@@ -115,9 +115,19 @@ export function CropStudioModal({
     setBusy('tagging')
     setError(null)
     try {
+      if (draftTags !== null) {
+        await api.updateContent(item.id, {
+          tags: draftTags.split(',').map((t) => t.trim()).filter(Boolean),
+        })
+        setDraftTags(null)
+      }
       const res = await api.tagContent(item.id)
-      setTagsText(res.tags.join(', '))
-      setToast(`Tagged: ${res.tags.join(', ') || 'no matches'}`)
+      if (res.queued) {
+        setToast('Preparing the model. Tags will appear when ready.')
+      } else {
+        setDraftTags(null)
+        setToast(`Tagged: ${res.tags.join(', ') || 'no matches'}`)
+      }
       onUpdated()
     } catch (e) {
       setError((e as Error).message)
@@ -323,7 +333,7 @@ export function CropStudioModal({
                 <input
                   type="text"
                   value={tagsText}
-                  onChange={(e) => setTagsText(e.target.value)}
+                  onChange={(e) => setDraftTags(e.target.value)}
                   placeholder="nature, mountain, summer"
                   className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
                 />

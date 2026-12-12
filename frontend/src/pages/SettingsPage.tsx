@@ -1,16 +1,22 @@
 import { useEffect, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Check, Globe, Images, RefreshCw, Sparkles, Tag } from 'lucide-react'
 import {
   api,
+  type AIModel,
   type AIStatus,
   type AppSettings,
   type ImmichRemoteAlbum,
   type ImmichSubscription,
 } from '../api/client'
 
-export function SettingsPage() {
+export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
+  const queryClient = useQueryClient()
+  const [models, setModels] = useState<AIModel[]>([])
+  const [aiBusy, setAiBusy] = useState(false)
+  const [aiError, setAiError] = useState<string | null>(null)
+
   const [settings, setSettings] = useState<AppSettings | null>(null)
-  const [aiStatus, setAiStatus] = useState<AIStatus | null>(null)
   const [saving, setSaving] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
@@ -25,6 +31,10 @@ export function SettingsPage() {
     type: 'success' | 'error'
     text: string
   } | null>(null)
+
+  function setAiStatus(status: AIStatus) {
+    queryClient.setQueryData(['ai-status'], status)
+  }
 
   function showToast(msg: string) {
     setToast(msg)
@@ -53,6 +63,7 @@ export function SettingsPage() {
   async function load() {
     const res = await api.getSettings()
     setSettings(res.settings)
+    setModels(res.ai_models)
     setAiStatus(res.ai_status)
     const configured = Boolean(res.settings.immich_url && res.settings.immich_has_api_key)
     await loadImmichData(configured)
@@ -72,23 +83,72 @@ export function SettingsPage() {
     setSaving(true)
     try {
       const payload: Partial<AppSettings> & { immich_api_key?: string } = { ...settings }
+      delete payload.ai_model
+      delete payload.ai_enabled
       if (immichApiKey.trim()) {
         payload.immich_api_key = immichApiKey.trim()
       }
       const res = await api.updateSettings(payload)
       setSettings(res.settings)
+      setAiStatus(res.ai_status)
       setImmichApiKey('')
       showToast('Settings saved')
+      setAiError(null)
+    } catch (err) {
+      setAiError((err as Error).message)
     } finally {
       setSaving(false)
     }
   }
 
-  async function handleRetagAll() {
-    const res = await api.retagAll()
-    setAiStatus(res.ai_status)
-    showToast(`Queued ${res.queued} photo(s) for AI tagging`)
+  // Save just the selection immediately, leaving unrelated form edits alone.
+  async function selectModel(model: AIModel['id'], enabled = true) {
+    if (!settings) return
+    const previous = { ai_model: settings.ai_model, ai_enabled: settings.ai_enabled }
+    setAiBusy(true)
+    setAiError(null)
+    setSettings({ ...settings, ai_model: model, ai_enabled: enabled })
+    try {
+      const res = await api.updateSettings({ ai_model: model, ai_enabled: enabled })
+      setAiStatus(res.ai_status)
+    } catch (err) {
+      setSettings((prev) => prev && { ...prev, ...previous })
+      setAiError((err as Error).message)
+    } finally {
+      setAiBusy(false)
+    }
   }
+
+  async function handleRetagAll() {
+    if (!settings) return
+    setAiBusy(true)
+    setAiError(null)
+    try {
+      await api.updateSettings({
+        ai_max_tags: settings.ai_max_tags, ai_min_confidence: settings.ai_min_confidence,
+      })
+      const res = await api.retagAll()
+      setAiStatus(res.ai_status)
+      showToast(`Queued ${res.queued} photo(s) for AI tagging`)
+    } catch (err) {
+      setAiError((err as Error).message)
+    } finally {
+      setAiBusy(false)
+    }
+  }
+
+  const available = aiStatus?.ai_available && aiStatus.worker_enabled
+  const state = aiStatus?.model_state ?? 'idle'
+  const preparing = ['queued', 'checking', 'downloading', 'loading'].includes(state)
+  const statusText = {
+    idle: 'Select a model to download it, or upload a photo to start.',
+    queued: 'Preparing model…',
+    checking: 'Checking local files…',
+    downloading: `Downloading model… ${aiStatus?.model_progress}%`,
+    loading: 'Loading model…',
+    ready: 'Ready to tag photos',
+    error: 'Model preparation failed',
+  }[state]
 
   async function handleImmichConnect() {
     if (!settings) return
@@ -105,7 +165,13 @@ export function SettingsPage() {
         payload.immich_api_key = immichApiKey.trim()
       }
       const saved = await api.updateSettings(payload)
-      setSettings(saved.settings)
+      setSettings((prev) => prev && {
+        ...prev,
+        immich_url: saved.settings.immich_url,
+        immich_has_api_key: saved.settings.immich_has_api_key,
+        immich_download_quality: saved.settings.immich_download_quality,
+        immich_sync_interval_minutes: saved.settings.immich_sync_interval_minutes,
+      })
       setImmichApiKey('')
 
       const test = await api.testImmich()
@@ -304,7 +370,7 @@ export function SettingsPage() {
           <button
             type="button"
             onClick={handleImmichConnect}
-            disabled={immichLoading}
+            disabled={immichLoading || aiBusy || saving}
             className="flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${immichLoading ? 'animate-spin' : ''}`} />
@@ -429,82 +495,109 @@ export function SettingsPage() {
             <input
               type="checkbox"
               checked={settings.ai_enabled}
-              onChange={(e) => setSettings({ ...settings, ai_enabled: e.target.checked })}
+              disabled={aiBusy || saving}
+              onChange={(e) => selectModel(settings.ai_model, e.target.checked)}
               className="h-4 w-4 rounded accent-stone-900"
             />
             Enabled
           </label>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-stone-600">OpenCLIP Model Size</label>
-            <select
-              value={settings.ai_model}
-              onChange={(e) =>
-                setSettings({
-                  ...settings,
-                  ai_model: e.target.value as 'small' | 'medium' | 'large',
-                })
-              }
-              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
-            >
-              <option value="small">Small — ViT-B-32 (Fastest)</option>
-              <option value="medium">Medium — ViT-L-14 (Balanced)</option>
-              <option value="large">Large — ViT-H-14 (Most Accurate)</option>
-            </select>
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-stone-600">Max Tags per Photo</label>
-            <input
-              type="number"
-              min={1}
-              max={20}
-              value={settings.ai_max_tags}
-              onChange={(e) =>
-                setSettings({ ...settings, ai_max_tags: Number(e.target.value) })
-              }
-              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
-            />
-          </div>
+        <p className="mb-3 text-xs leading-5 text-stone-500">
+          Select a model to save and download it now. Photos stay on your server.
+        </p>
+        <div className="grid gap-2 sm:grid-cols-3" role="group" aria-label="Photo tagging model">
+          {models.map((model) => {
+            const selected = model.id === settings.ai_model
+            const size = model.download_bytes < 1e9
+              ? `${Math.round(model.download_bytes / 1e6)} MB`
+              : `${(model.download_bytes / 1e9).toFixed(2)} GB`
+            return (
+              <button
+                type="button"
+                key={model.id}
+                aria-pressed={selected}
+                disabled={!settings.ai_enabled || !available || aiBusy || saving}
+                onClick={() => selectModel(model.id)}
+                className={`flex flex-col gap-1 rounded-xl border p-3 text-left disabled:opacity-60 ${
+                  selected ? 'border-indigo-500 bg-indigo-50' : 'border-stone-200 hover:border-indigo-300'
+                }`}
+              >
+                <span className="flex w-full items-center gap-1 text-sm font-semibold capitalize">
+                  {model.id}
+                  {selected && <Check className="h-4 w-4 text-indigo-600" />}
+                  <span className="ml-auto text-xs font-normal text-stone-500">{size}</span>
+                </span>
+                <span className="text-xs font-medium text-stone-800">{model.model_name}</span>
+                <span className="text-xs leading-4 text-stone-500">{model.description}</span>
+              </button>
+            )
+          })}
         </div>
 
-        <div className="mt-4">
-          <label className="mb-1 block text-xs font-medium text-stone-600">
-            Minimum Confidence: {Math.round(settings.ai_min_confidence * 100)}%
-          </label>
-          <input
-            type="range"
-            min={0.05}
-            max={0.8}
-            step={0.05}
-            value={settings.ai_min_confidence}
-            onChange={(e) =>
-              setSettings({ ...settings, ai_min_confidence: Number(e.target.value) })
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-stone-50 px-4 py-3 text-xs text-stone-600">
+          <div className="min-w-0 flex-1 basis-52" role="status">
+            {!settings.ai_enabled ? 'Automatic tagging is off.' :
+              !aiStatus?.ai_available ? 'AI is not installed. Rebuild with INSTALL_AI=true.' :
+              !aiStatus.worker_enabled ? 'The tagging worker is off. Set START_TAGGER_WORKER=true.' :
+              <>
+                <strong className={state === 'ready' ? 'text-emerald-700' : 'text-stone-800'}>
+                  {aiStatus.model_id === settings.ai_model ? statusText : 'Changing model…'}
+                </strong>
+                {preparing && (
+                  <progress aria-label="Model preparation" max={100}
+                    value={state === 'downloading' ? aiStatus.model_progress : undefined}
+                    className="mt-1 block h-1.5 w-full accent-indigo-600" />
+                )}
+                {aiStatus.model_error && (
+                  <p className="mt-1 break-words text-red-700">{aiStatus.model_error}</p>
+                )}
+                <p className="mt-1">
+                  Queued {aiStatus.queued} · Processed {aiStatus.processed}
+                  {aiStatus.active_content_id && ' · Tagging…'}
+                </p>
+                {aiStatus.last_error && (
+                  <p className="mt-1 break-words text-red-700">Last photo error — {aiStatus.last_error}</p>
+                )}
+              </>
             }
-            className="w-full accent-stone-900"
-          />
-        </div>
-
-        {aiStatus && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-stone-50 px-4 py-3 text-xs text-stone-600">
-            <div>
-              Engine:{' '}
-              <strong className={aiStatus.ai_available ? 'text-emerald-700' : 'text-amber-700'}>
-                {aiStatus.ai_available ? 'OpenCLIP Ready' : 'Not installed in this environment'}
-              </strong>{' '}
-              · Queued: <strong>{aiStatus.queued}</strong> · Processed:{' '}
-              <strong>{aiStatus.processed}</strong>
-            </div>
-            <button
-              type="button"
-              onClick={handleRetagAll}
-              className="flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 font-medium text-stone-700 hover:bg-stone-100"
-            >
-              <RefreshCw className="h-3.5 w-3.5" /> Retag All Photos
-            </button>
           </div>
-        )}
+          {settings.ai_enabled && available && (
+            <button type="button"
+              disabled={aiBusy || saving || preparing ||
+                (state === 'ready' && Boolean(aiStatus?.queued || aiStatus?.active_content_id))}
+              onClick={() => state === 'ready' ? handleRetagAll() : selectModel(settings.ai_model)}
+              className="flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${preparing ? 'animate-spin' : ''}`} />
+              {state === 'error' ? 'Retry' : state === 'idle' ? 'Download Model' : 'Retag All Photos'}
+            </button>
+          )}
+        </div>
+        <p className="mt-2 text-xs text-stone-500">
+          Retagging replaces AI tags and keeps your own tags and Immich albums.
+        </p>
+        {aiError && <p role="alert" className="mt-2 text-sm text-red-700">{aiError}</p>}
+
+        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <label className="text-xs font-medium text-stone-600">
+            Max Tags per Photo
+            <input type="number" min={1} max={20} required
+              value={settings.ai_max_tags}
+              onChange={(e) => setSettings({ ...settings, ai_max_tags: Number(e.target.value) })}
+              className="mt-1 w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
+            />
+          </label>
+          <label className="text-xs font-medium text-stone-600">
+            Minimum match strength · {Math.round(settings.ai_min_confidence * 100)} / 100
+            <input type="range" min={0.01} max={1} step={0.01}
+              value={settings.ai_min_confidence}
+              onChange={(e) => setSettings({ ...settings, ai_min_confidence: Number(e.target.value) })}
+              className="mt-2 block w-full accent-stone-900"
+            />
+            <span className="font-normal text-stone-500">Raise for fewer, stronger matches.</span>
+          </label>
+        </div>
       </div>
 
       {/* Browserless */}
@@ -540,7 +633,7 @@ export function SettingsPage() {
       <div className="flex justify-end">
         <button
           type="submit"
-          disabled={saving}
+          disabled={saving || aiBusy}
           className="rounded-xl bg-stone-900 px-6 py-2.5 text-sm font-medium text-white hover:bg-stone-800 disabled:opacity-50"
         >
           {saving ? 'Saving…' : 'Save Settings'}

@@ -1,4 +1,4 @@
-# Integrated AI auto-tagging dependencies (OpenCLIP + PyTorch)
-open_clip_torch>=2.29.0
-torch>=2.5.0
-torchvision>=0.20.0
+# CPU photo tagging. GPU builds substitute the CUDA runtime in Dockerfile.
+numpy>=1.26,<3
+tokenizers>=0.21,<1
+onnxruntime>=1.22,<2

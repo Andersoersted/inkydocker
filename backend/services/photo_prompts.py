@@ -1,0 +1,50 @@
+"""Search vocabulary for the compact SigLIP 2 model."""
+
+# Prompt countable objects in both singular and plural. A group of cats and
+# a portrait of one cat should both be searchable as "cat".
+OBJECTS = {
+    "person": "people", "child": "children", "baby": "babies",
+    "dog": "dogs", "cat": "cats", "bird": "birds", "pet": "pets",
+    "horse": "horses", "cow": "cows", "sheep": "sheep", "deer": "deer",
+    "rabbit": "rabbits", "duck": "ducks", "fish": "fish", "parrot": "parrots",
+    "butterfly": "butterflies", "bee": "bees", "insect": "insects",
+    "mountain": "mountains", "tree": "trees", "flower": "flowers",
+    "plant": "plants", "rock": "rocks", "waterfall": "waterfalls",
+    "building": "buildings", "house": "houses", "bridge": "bridges",
+    "boat": "boats", "sailboat": "sailboats", "car": "cars",
+    "bicycle": "bicycles", "motorcycle": "motorcycles", "train": "trains",
+    "airplane": "airplanes", "bus": "buses", "book": "books",
+    "camera": "cameras", "candle": "candles", "guitar": "guitars",
+}
+# Use natural phrases for scenes, activities and visual styles.
+SCENES = {
+    "portrait": "a portrait", "family": "a family", "group photo": "a group of people",
+    "friends": "friends together", "couple": "a couple", "selfie": "a selfie",
+    "wedding": "a wedding", "birthday": "a birthday party", "christmas": "christmas",
+    "concert": "a concert", "sports": "sports", "music": "live music",
+    "hiking": "people hiking", "skiing": "people skiing", "swimming": "people swimming",
+    "camping": "camping", "travel": "a travel destination", "vacation": "a vacation",
+    "wildlife": "wildlife", "animal": "an animal", "nature": "nature",
+    "landscape": "a landscape", "countryside": "the countryside", "farm": "a farm",
+    "field": "a field", "grass": "grass", "forest": "a forest", "leaves": "leaves",
+    "beach": "a beach", "ocean": "the ocean", "coast": "a coastline",
+    "lake": "a lake", "river": "a river", "harbor": "a harbor", "island": "an island",
+    "sunset": "a sunset", "sunrise": "a sunrise", "sky": "the sky",
+    "clouds": "clouds", "moon": "the moon", "stars": "stars", "space": "outer space",
+    "rainbow": "a rainbow", "fog": "fog", "rain": "rain", "snow": "snow",
+    "winter": "a winter scene", "summer": "a summer scene", "autumn": "autumn foliage",
+    "spring": "spring blossoms", "night": "a scene at night", "day": "a daytime scene",
+    "city": "a city", "skyline": "a city skyline", "architecture": "architecture",
+    "street": "a street", "road": "a road", "park": "a park", "garden": "a garden",
+    "castle": "a castle", "tower": "a tower", "church": "a church", "temple": "a temple",
+    "statue": "a statue", "lighthouse": "a lighthouse", "brick wall": "a brick wall",
+    "indoor": "an indoor scene", "outdoor": "an outdoor scene", "kitchen": "a kitchen",
+    "living room": "a living room", "office": "an office", "bedroom": "a bedroom",
+    "couch": "a couch", "table": "a table", "restaurant": "a restaurant",
+    "food": "food", "meal": "a meal", "fruit": "fruit", "coffee": "a cup of coffee",
+    "drink": "a drink", "cake": "a cake", "dessert": "dessert", "bread": "bread",
+    "pizza": "a pizza", "art": "art", "painting": "a painting",
+    "illustration": "an illustration", "minimalist": "a minimalist composition",
+    "black and white": "a black and white photograph", "colorful": "a colorful scene",
+    "astronaut": "an astronaut", "rocket": "a rocket", "coins": "coins",
+}

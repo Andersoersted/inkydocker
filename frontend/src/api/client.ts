@@ -184,7 +184,19 @@ export interface ImmichSyncResult {
   errors: string[]
 }
 
+export interface AIModel {
+  id: AppSettings['ai_model']
+  model_name: string
+  description: string
+  download_bytes: number
+}
+
 export interface AIStatus {
+  worker_enabled: boolean
+  model_id: AppSettings['ai_model']
+  model_state: 'idle' | 'queued' | 'checking' | 'downloading' | 'loading' | 'ready' | 'error'
+  model_progress: number
+  model_error: string | null
   ai_available: boolean
   queued: number
   active_content_id: number | null
@@ -375,7 +387,7 @@ export const api = {
   refreshContent: (id: number) =>
     request<{ item: ContentItem }>(`/api/v1/content/${id}/refresh`, { method: 'POST' }),
   tagContent: (id: number) =>
-    request<{ item: ContentItem; tags: string[] }>(`/api/v1/content/${id}/tag`, { method: 'POST' }),
+    request<{ item: ContentItem; tags: string[]; queued?: boolean }>(`/api/v1/content/${id}/tag`, { method: 'POST' }),
   getCrop: (contentId: number, deviceId?: number) =>
     request<{ crop: CropConfig | null }>(
       `/api/v1/content/${contentId}/crop${deviceId ? `?device_id=${deviceId}` : ''}`,
@@ -417,9 +429,11 @@ export const api = {
     request<{ schedule: ScheduleRule }>(`/api/v1/schedules/${id}/skip`, { method: 'POST' }),
 
   // Settings
-  getSettings: () => request<{ settings: AppSettings; ai_status: AIStatus }>('/api/v1/settings'),
+  getSettings: () =>
+    request<{ settings: AppSettings; ai_status: AIStatus; ai_models: AIModel[] }>('/api/v1/settings'),
+  getAIStatus: () => request<{ ai_status: AIStatus }>('/api/v1/settings/ai/status'),
   updateSettings: (payload: Partial<AppSettings> & { immich_api_key?: string }) =>
-    request<{ settings: AppSettings }>('/api/v1/settings', {
+    request<{ settings: AppSettings; ai_status: AIStatus }>('/api/v1/settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

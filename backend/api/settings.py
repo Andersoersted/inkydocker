@@ -6,7 +6,8 @@ from flask import Blueprint, jsonify, request
 
 from backend.extensions import db
 from backend.models import AppSettings, ContentItem
-from backend.services.ai_tagger import MODELS, list_models, tagging_queue
+from backend.services.ai_tagger import tagging_queue
+from backend.services.tagging_models import MODELS, list_models
 
 settings_bp = Blueprint("api_settings", __name__, url_prefix="/api/v1/settings")
 
@@ -14,7 +15,9 @@ settings_bp = Blueprint("api_settings", __name__, url_prefix="/api/v1/settings")
 @settings_bp.route("", methods=["GET"])
 def get_settings():
     settings = AppSettings.get_singleton()
-    return jsonify({"settings": settings.to_dict(), "ai_status": tagging_queue.status()}), 200
+    return jsonify({
+        "settings": settings.to_dict(), "ai_status": tagging_queue.status(), "ai_models": list_models(),
+    }), 200
 
 
 @settings_bp.route("", methods=["PATCH"])
@@ -27,19 +30,27 @@ def update_settings():
     if "browserless_token" in data:
         settings.browserless_token = str(data["browserless_token"] or "").strip()
     if "ai_enabled" in data:
-        settings.ai_enabled = bool(data["ai_enabled"])
+        if not isinstance(data["ai_enabled"], bool):
+            return jsonify({"error": "ai_enabled must be a boolean"}), 400
+        settings.ai_enabled = data["ai_enabled"]
     if "ai_model" in data:
         model = str(data["ai_model"]).strip().lower()
         if model not in MODELS:
             return jsonify({"error": f"Invalid AI model: {model}"}), 400
         settings.ai_model = model
     if "ai_max_tags" in data:
-        val = int(data["ai_max_tags"])
+        try:
+            val = int(str(data["ai_max_tags"]))
+        except (ValueError, TypeError):
+            return jsonify({"error": "ai_max_tags must be an integer"}), 400
         if not 1 <= val <= 20:
             return jsonify({"error": "ai_max_tags must be between 1 and 20"}), 400
         settings.ai_max_tags = val
     if "ai_min_confidence" in data:
-        val = float(data["ai_min_confidence"])
+        try:
+            val = float(str(data["ai_min_confidence"]))
+        except (ValueError, TypeError):
+            return jsonify({"error": "ai_min_confidence must be a number"}), 400
         if not 0.01 <= val <= 1.0:
             return jsonify({"error": "ai_min_confidence must be between 0.01 and 1.0"}), 400
         settings.ai_min_confidence = val
@@ -70,7 +81,9 @@ def update_settings():
         settings.immich_sync_interval_minutes = interval
 
     db.session.commit()
-    return jsonify({"settings": settings.to_dict()}), 200
+    if "ai_model" in data or "ai_enabled" in data:
+        tagging_queue.configure(settings.ai_model, settings.ai_enabled)
+    return jsonify({"settings": settings.to_dict(), "ai_status": tagging_queue.status()}), 200
 
 
 @settings_bp.route("/ai/models", methods=["GET"])
@@ -85,7 +98,13 @@ def ai_status():
 
 @settings_bp.route("/ai/retag-all", methods=["POST"])
 def retag_all_photos():
-    photos = ContentItem.query.filter_by(kind="photo").all()
-    for photo in photos:
-        tagging_queue.enqueue(photo.id)
-    return jsonify({"queued": len(photos), "ai_status": tagging_queue.status()}), 200
+    status = tagging_queue.status()
+    if not AppSettings.get_singleton().ai_enabled:
+        return jsonify({"error": "Enable automatic tagging first."}), 409
+    if not status["ai_available"] or not status["worker_enabled"]:
+        return jsonify({"error": "The tagging worker is unavailable."}), 503
+    if status["model_state"] == "error":
+        return jsonify({"error": "Retry the model download in Settings first."}), 409
+    photos = db.session.query(ContentItem.id).filter_by(kind="photo")
+    queued = sum(tagging_queue.enqueue(photo.id) for photo in photos)
+    return jsonify({"queued": queued, "ai_status": tagging_queue.status()}), 200

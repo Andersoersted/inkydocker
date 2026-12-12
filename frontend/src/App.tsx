@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Calendar, Image as ImageIcon, Monitor, Settings } from 'lucide-react'
 import { api, type ContentItem } from './api/client'
@@ -30,6 +30,22 @@ export default function App() {
     queryKey: ['content'],
     queryFn: () => api.listContent().then((r) => r.items),
   })
+  const { data: aiStatus } = useQuery({
+    queryKey: ['ai-status'],
+    queryFn: () => api.getAIStatus().then((r) => r.ai_status),
+    enabled: page === 'settings' || page === 'library',
+    refetchInterval: ({ state: { data } }) => {
+      if (!data?.ai_available || !data.worker_enabled) return false
+      if (data.model_state === 'error') return 15000
+      return data.queued || data.active_content_id ||
+        ['queued', 'checking', 'downloading', 'loading'].includes(data.model_state)
+        ? 1500 : 15000
+    },
+  })
+  // Background tags can arrive well after the upload response.
+  useEffect(() => {
+    if (aiStatus?.processed) queryClient.invalidateQueries({ queryKey: ['content'] })
+  }, [aiStatus?.processed, queryClient])
   const schedulesQuery = useQuery({
     queryKey: ['schedules'],
     queryFn: () => api.listSchedules().then((r) => r.schedules),
@@ -41,6 +57,7 @@ export default function App() {
   const activeDeviceId = selectedDeviceId ?? devices[0]?.id ?? null
 
   function invalidateAll() {
+    queryClient.invalidateQueries({ queryKey: ['ai-status'] })
     queryClient.invalidateQueries({ queryKey: ['devices'] })
     queryClient.invalidateQueries({ queryKey: ['content'] })
     queryClient.invalidateQueries({ queryKey: ['schedules'] })
@@ -111,7 +128,7 @@ export default function App() {
         {page === 'displays' && (
           <DisplaysPage devices={devices} onChanged={invalidateAll} />
         )}
-        {page === 'settings' && <SettingsPage />}
+        {page === 'settings' && <SettingsPage aiStatus={aiStatus} />}
       </main>
 
       {/* Modals */}
@@ -124,7 +141,7 @@ export default function App() {
 
       {cropItem && (
         <CropStudioModal
-          item={cropItem}
+          item={items.find((item) => item.id === cropItem.id) ?? cropItem}
           devices={devices}
           initialDeviceId={activeDeviceId}
           onClose={() => setCropItem(null)}

@@ -42,12 +42,9 @@ RUN pip install --upgrade pip && \
     pip install -r requirements.txt
 
 RUN if [ "$INSTALL_AI" = "true" ]; then \
-      if [ "$USE_GPU" = "false" ]; then \
-        pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu && \
-        pip install open_clip_torch; \
-      else \
-        pip install -r requirements-ml.txt; \
-      fi; \
+      if [ "$USE_GPU" = "true" ]; then \
+        sed -i 's/^onnxruntime/onnxruntime-gpu[cuda,cudnn]/' requirements-ml.txt; \
+      fi && pip install -r requirements-ml.txt; \
     fi
 
 # ===== STAGE 3: FINAL RUNTIME IMAGE =====
@@ -65,6 +62,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     tzdata \
     fonts-dejavu-core \
+    libgomp1 \
     libjpeg62-turbo \
     libpng16-16 \
     libfreetype6 \

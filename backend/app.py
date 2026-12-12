@@ -13,7 +13,7 @@ from sqlalchemy import inspect, text
 from backend.api import content_bp, devices_bp, immich_bp, schedules_bp, settings_bp
 from backend.config import Config
 from backend.extensions import db, migrate
-from backend.services.ai_tagger import tagging_queue
+from backend.services.ai_tagger import BackgroundTaggingQueue
 from backend.services.scheduler_service import scheduler_manager
 
 warnings.filterwarnings("ignore", category=FutureWarning)
@@ -45,6 +45,7 @@ def _ensure_schema_columns() -> None:
             "last_update_status": "VARCHAR(32)",
             "last_update_message": "TEXT",
         },
+        "content_items": {"ai_tags": "TEXT"},
         "app_settings": {
             "pairing_token": "VARCHAR(128)",
             "hub_url": "VARCHAR(256)",
@@ -96,8 +97,8 @@ def create_app(
     with app.app_context():
         db.create_all()
         _ensure_schema_columns()
+        app.extensions["tagging_queue"] = BackgroundTaggingQueue(app)
 
-    tagging_queue.init_app(app)
     scheduler_manager.init_app(app)
 
     @app.route("/health", methods=["GET"])

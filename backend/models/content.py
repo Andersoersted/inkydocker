@@ -30,6 +30,7 @@ class ContentItem(db.Model):
 
     # Metadata & AI tags
     tags = db.Column(db.String(512), nullable=True, default="")
+    ai_tags = db.Column(db.Text, nullable=True)  # Last AI additions, excluding manual tags
     description = db.Column(db.Text, nullable=True, default="")
     favorite = db.Column(db.Boolean, default=False, nullable=False)
     width = db.Column(db.Integer, nullable=True)

@@ -44,7 +44,7 @@ def test_upload_crop_preview_tag_send_delete_photo(client, sample_device, monkey
     with Image.open(BytesIO(prev_resp.data)) as img:
         assert img.size == (800, 480)
 
-    # AI tag endpoint (mocked OpenCLIP)
+    # AI tag endpoint (mocked classifier)
     monkeypatch.setattr(
         "backend.services.ai_tagger.generate_tags",
         lambda *a, **kw: (["mountain", "snow"], "Detected: mountain, snow.", []),
