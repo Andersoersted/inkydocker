@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from collections.abc import Iterator
 from io import BytesIO
 from typing import Any
 
@@ -83,7 +84,7 @@ def save_image_bytes_as_jpeg(content: bytes, dest_path: str) -> tuple[int, int]:
 
 
 class ImmichClient:
-    """Thin REST client for Immich albums and assets authenticated via `x-api-key`."""
+    """Read-only access to Immich albums and assets via `x-api-key`."""
 
     def __init__(
         self,
@@ -135,17 +136,23 @@ class ImmichClient:
         path: str,
         *,
         params: dict[str, Any] | None = None,
+        json: dict[str, Any] | None = None,
         accept: str = "application/json",
         timeout: float | None = None,
     ) -> httpx.Response:
+        # Immich uses POST for read-only metadata searches. Never send a write
+        # or follow a redirect that could replay the POST against another route.
+        if method != "GET" and (method, path) != ("POST", "/search/metadata"):
+            raise ImmichClientError("InkyDocker only reads from Immich.")
         url = f"{self.api_url}{path}"
         try:
-            with httpx.Client(timeout=timeout or self.timeout, follow_redirects=True) as client:
+            with httpx.Client(timeout=timeout or self.timeout, follow_redirects=method == "GET") as client:
                 return client.request(
                     method,
                     url,
                     headers=self._headers(accept=accept),
                     params=params,
+                    json=json,
                 )
         except httpx.RequestError as exc:
             raise ImmichClientError(f"Could not reach Immich at {self.api_url}: {exc}") from exc
@@ -213,6 +220,43 @@ class ImmichClient:
         normalized.sort(key=lambda x: (x["album_name"].lower(), x["id"]))
         return normalized
 
+    def _album_assets(self, album_id: str, data: dict[str, Any]) -> Iterator[dict[str, Any]]:
+        # Older Immich versions include the whole album in the detail response.
+        if isinstance(data.get("assets"), list):
+            yield from data["assets"]
+            return
+
+        # Immich 3 separates album metadata from membership. The albumIds/page
+        # request works across 3.x, including servers before cursor support.
+        if data.get("id") != album_id or "assetCount" not in data:
+            raise ImmichClientError("Incomplete album metadata from Immich")
+        query = {"albumIds": [album_id], "size": 250}
+        if data.get("order") in ("asc", "desc"):
+            query["order"] = data["order"]
+        page = 1
+        while True:
+            resp = self._request("POST", "/search/metadata", json={**query, "page": page})
+            self._handle_response_error(resp, "reading album contents")
+            try:
+                result = resp.json()
+            except ValueError as exc:
+                raise ImmichClientError("Invalid JSON from Immich album search") from exc
+
+            assets = result.get("assets") if isinstance(result, dict) else None
+            if not isinstance(assets, dict) or not isinstance(assets.get("items"), list):
+                raise ImmichClientError("Incomplete album search results from Immich")
+            if "nextPage" not in assets or assets.get("nextCursor") is not None:
+                raise ImmichClientError("Unexpected pagination from Immich album search")
+            items = assets["items"]
+            if assets.get("count", len(items)) != len(items):
+                raise ImmichClientError("Incomplete album search page from Immich")
+            yield from items
+            if assets["nextPage"] is None:
+                return
+            if not items or str(assets["nextPage"]) != str(page + 1):
+                raise ImmichClientError("Invalid next page from Immich album search")
+            page += 1
+
     def get_album(self, album_id: str) -> dict[str, Any]:
         """Fetch an Immich album and return its metadata + image-only assets."""
         resp = self._request("GET", f"/albums/{album_id}")
@@ -222,27 +266,43 @@ class ImmichClient:
         except ValueError as exc:
             raise ImmichClientError(f"Invalid JSON from Immich /albums/{album_id}: {exc}") from exc
 
-        if not isinstance(data, dict) or not isinstance(data.get("assets"), list):
-            raise ImmichClientError("No complete asset list returned by Immich")
-        raw_assets = data["assets"]
+        if not isinstance(data, dict) or data.get("id", album_id) != album_id:
+            raise ImmichClientError("Invalid album metadata from Immich")
+        expected = data.get("assetCount")
+        if "assetCount" in data and (type(expected) is not int or expected < 0):
+            raise ImmichClientError("Invalid asset count from Immich")
+
+        # Sync detaches missing photos. Verify the whole album, including videos,
+        # before returning anything that can be used to reconcile membership.
+        seen: set[str] = set()
         image_assets = []
         skipped_non_images = 0
-        for asset in raw_assets:
-            if not isinstance(asset, dict) or not asset.get("id"):
+        for asset in self._album_assets(album_id, data):
+            asset_id = asset.get("id") if isinstance(asset, dict) else None
+            if not isinstance(asset_id, str) or not asset_id.strip():
                 raise ImmichClientError("Incomplete asset in Immich album")
+            if asset_id in seen or (expected is not None and len(seen) >= expected):
+                raise ImmichClientError("Inconsistent Immich album contents. Retry the sync.")
+            seen.add(asset_id)
             asset_type = str(asset.get("type", "IMAGE")).upper()
+            if asset_type not in {"IMAGE", "VIDEO", "AUDIO", "OTHER"}:
+                raise ImmichClientError("Invalid asset type in Immich album")
             if asset_type != "IMAGE":
                 skipped_non_images += 1
                 continue
             image_assets.append(
                 {
-                    "id": asset["id"],
-                    "original_filename": asset.get("originalFileName") or f"{asset['id']}.jpg",
+                    "id": asset_id,
+                    "original_filename": asset.get("originalFileName") or f"{asset_id}.jpg",
                     "file_created_at": asset.get("fileCreatedAt") or asset.get("localDateTime"),
                     "type": asset_type,
                 }
             )
 
+        if expected is not None and len(seen) != expected:
+            raise ImmichClientError(
+                f"Immich returned {len(seen)} of {expected} album items. Retry the sync."
+            )
         return {
             "id": data.get("id", album_id),
             "album_name": data.get("albumName") or "Untitled Album",

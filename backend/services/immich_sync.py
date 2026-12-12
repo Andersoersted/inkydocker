@@ -107,7 +107,6 @@ def sync_immich_album(
     client: ImmichClient | None = None,
 ) -> dict[str, Any]:
     """Sync all image assets from a subscribed Immich album into local ContentItem records."""
-    _, _, quality, _ = get_immich_settings()
     immich = client or get_immich_client()
 
     try:
@@ -118,11 +117,19 @@ def sync_immich_album(
         db.session.commit()
         raise
 
+    return _sync_album_contents(album, immich, album_data)
+
+
+def _sync_album_contents(
+    album: ImmichAlbum, immich: ImmichClient, album_data: dict[str, Any]
+) -> dict[str, Any]:
+    """Apply one complete album listing, reusing it for the initial subscription."""
+    _, _, quality, _ = get_immich_settings()
     album_name = album_data.get("album_name") or album.name or "Untitled Album"
     old_tag = album.tag_name
     album.name = album_name
     album.tag_name = make_album_tag(album_name)
-    remote_assets: list[dict[str, Any]] = album_data.get("assets") or []
+    remote_assets: list[dict[str, Any]] = album_data["assets"]
 
     media_folder = current_app.config["MEDIA_FOLDER"]
     thumb_folder = current_app.config["THUMBNAIL_FOLDER"]
@@ -218,12 +225,13 @@ def sync_immich_album(
             )
         imported += 1
 
-    # Album membership controls rotation independently of local file retention.
+    # Keep the previous photos until all replacement downloads have succeeded.
+    # Local cleanup never changes the source album.
     removed = 0
     remote_ids = {a["id"] for a in remote_assets}
     album_links = db.session.scalars(db.select(ImmichAsset).filter_by(album_id=album.id)).all()
     for link in album_links:
-        detached = link.immich_asset_id not in remote_ids
+        detached = not errors and link.immich_asset_id not in remote_ids
         if not detached and album.tag_name == old_tag:
             continue
         item = link.content
@@ -292,6 +300,8 @@ def subscribe_and_sync_album(
         )
         db.session.add(album)
         db.session.commit()
+        if sync_now:
+            return _sync_album_contents(album, immich, meta)
     else:
         album.enabled = True
         album.remove_deleted = bool(remove_deleted)

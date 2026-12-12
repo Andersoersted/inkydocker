@@ -298,7 +298,8 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
           )}
         </div>
         <p className="mb-4 text-xs text-stone-500">
-          Connect to your Immich server and subscribe to albums. Photos are copied into your Library. Choose the album in Schedule → Photo Rotation. Removed photos leave the rotation on the next sync and stay in the Library by default.
+          InkyDocker copies photos from subscribed albums into your Library. It never changes or deletes anything in Immich.
+          Choose an album in Schedule → Photo Rotation.
         </p>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -474,9 +475,16 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
                             onChange={(e) => handleToggleRemoveDeleted(sub, e.target.checked)}
                             className="h-3.5 w-3.5 rounded accent-stone-900"
                           />
-                          Also delete the local copy when removed from this album
+                          Delete local copies of photos removed from this album
                         </label>
                       </div>
+                    )}
+                    {album.subscribed && sub && (
+                      <p className="mt-1 text-[11px] text-stone-500">
+                        {sub.remove_deleted
+                          ? 'After a successful sync, InkyDocker keeps copies used by other subscribed albums.'
+                          : 'Removed photos leave the rotation after a successful sync and stay in your Library.'}
+                      </p>
                     )}
                   </div>
                 )

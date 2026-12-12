@@ -89,8 +89,9 @@ def test_normalize_url_and_filename_and_rgba_conversion(tmp_path):
 
 
 def test_immich_client_http_requests_and_errors(monkeypatch):
-    def fake_request(self, method, url, headers=None, params=None):
+    def fake_request(self, method, url, headers=None, params=None, json=None):
         assert headers["x-api-key"] == "k-123"
+        assert method == "GET" and json is None
         if url.endswith("/api/server/ping"):
             return httpx.Response(200, json={"res": "pong"})
         if url.endswith("/api/albums") and not params:
@@ -129,6 +130,94 @@ def test_immich_client_http_requests_and_errors(monkeypatch):
 
     with pytest.raises(ImmichClientError) as exc:
         c.get_album("missing-perm")
+    assert exc.value.status_code == 403
+
+
+def test_immich_v3_subscribe_and_resync_preserves_photos_on_partial_results(client, app, monkeypatch):
+    client.patch("/api/v1/settings", json={
+        "immich_url": "http://immich:8080", "immich_api_key": "test-key",
+    })
+    album = {"id": "family", "albumName": "Family", "assetCount": 3, "shared": True}
+    pages = [
+        {"items": [{"id": "one", "type": "IMAGE", "originalFileName": "lake.jpg"},
+                   {"id": "clip", "type": "VIDEO"}], "nextPage": "2"},
+        {"items": [{"id": "two", "type": "IMAGE", "originalFileName": "hill.jpg"}],
+         "nextPage": None},
+    ]
+    searches = []
+    downloads = []
+
+    def request(self, method, url, *, headers, params, json=None):
+        assert headers["x-api-key"] == "test-key"
+        if url == "http://immich:8080/api/albums/family":
+            assert method == "GET"
+            return httpx.Response(200, json=album)
+        if url == "http://immich:8080/api/search/metadata":
+            assert method == "POST" and json["albumIds"] == ["family"]
+            searches.append(json["page"])
+            page = pages[json["page"] - 1]
+            # Immich reports the count of this page, not the whole album.
+            return httpx.Response(200, json={"assets": {**page, "total": len(page["items"])}})
+        assert method == "GET" and url.endswith("/original")
+        downloads.append(url.split("/")[-2])
+        return httpx.Response(200, content=make_image_bytes(64, 48).getvalue())
+
+    monkeypatch.setattr(httpx.Client, "request", request)
+    endpoint = "/api/v1/immich/subscriptions"
+    response = client.post(endpoint, json={"immich_album_id": "family", "remove_deleted": True})
+    assert response.status_code == 200, response.get_json()
+    assert response.get_json()["imported"] == 2
+    assert downloads == ["one", "two"]
+    assert searches == [1, 2]
+    sync_url = f"{endpoint}/{response.get_json()['subscription']['id']}/sync"
+
+    # A missing second page must never trigger deletion or change the album tags.
+    album["albumName"] = "Renamed"
+    pages[0]["nextPage"] = None
+    assert client.post(sync_url).status_code == 400
+    with app.app_context():
+        assert ImmichAlbum.query.one().last_sync_status == "error"
+        assert {a.immich_asset_id for a in ImmichAsset.query.all()} == {"one", "two"}
+        assert ContentItem.query.count() == 2
+        for item in ContentItem.query.all():
+            assert item.tags == "immich:Family"
+            assert os.path.isfile(os.path.join(app.config["MEDIA_FOLDER"], item.filename))
+
+    # A confirmed empty album still removes photos when the user opted into deletion.
+    album["assetCount"] = 0
+    pages[:] = [{"items": [], "nextPage": None}]
+    assert client.post(sync_url).get_json()["removed"] == 2
+    assert downloads == ["one", "two"]
+
+
+@pytest.mark.parametrize("assets", [
+    {"items": [{"id": "one", "type": "IMAGE"}], "nextPage": "1"},
+    {"items": [{"id": "one", "type": "IMAGE"}] * 2, "nextPage": None},
+    {"items": [], "nextPage": "2"},
+    {"items": [{"id": "one", "type": "IMAGE"}, {}], "nextPage": None},
+    {"items": None, "nextPage": None},
+])
+def test_immich_v3_rejects_bad_album_pages(monkeypatch, assets):
+    def request(self, method, path, **kwargs):
+        if path == "/albums/a1":
+            return httpx.Response(200, json={"id": "a1", "assetCount": 2})
+        assert path == "/search/metadata" and kwargs["json"]["page"] == 1
+        return httpx.Response(200, json={"assets": assets})
+
+    monkeypatch.setattr(ImmichClient, "_request", request)
+    with pytest.raises(ImmichClientError):
+        ImmichClient("http://immich", "key").get_album("a1")
+
+
+def test_immich_v3_search_needs_asset_read(monkeypatch):
+    def request(self, method, path, **kwargs):
+        if path == "/albums/a1":
+            return httpx.Response(200, json={"id": "a1", "assetCount": 1})
+        return httpx.Response(403)
+
+    monkeypatch.setattr(ImmichClient, "_request", request)
+    with pytest.raises(ImmichClientError, match="asset.read") as exc:
+        ImmichClient("http://immich", "key").get_album("a1")
     assert exc.value.status_code == 403
 
 

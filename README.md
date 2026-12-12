@@ -50,7 +50,9 @@ In **Schedule → New Schedule**, choose a display and **Single photo**, **Webpa
 3. In **Library**, open a photo and select the target display. Frame it and choose **Save Only** for each display. Crop coordinates refer to the full, upright source image. Rendering crops first, resizes once to the target resolution, then rotates for portrait hardware.
 4. Choose **Schedule → New Schedule → Photo Rotation**, select the display and subscribed album, and set the start time and interval. The default is 120 minutes. Rotation and sync intervals are independent.
 
-Each rotation follows the Immich album ID through renames. A photo removed in Immich leaves the rotation on the next successful sync. The hub retains local copies by default. Optional deletion only applies to photos no other subscription references.
+InkyDocker only reads from Immich. Each subscribed album has a local copy of its photos in the Library, and rotations follow the album ID through renames. On Immich 3, InkyDocker reads the album contents in pages and checks the full item count before syncing.
+
+When a photo leaves the album, it leaves the rotation after a successful sync. The default is to keep the local copy. Enable **Delete local copies of photos removed from this album** to remove it from InkyDocker as well. Copies used by another subscription stay in the Library. Incomplete listings and failed downloads defer cleanup. Deleting a local copy never deletes the original in Immich.
 
 ### Automatic photo tagging
 

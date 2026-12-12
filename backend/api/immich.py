@@ -81,7 +81,9 @@ def create_subscription():
     if not immich_album_id:
         return jsonify({"error": "immich_album_id is required"}), 400
 
-    remove_deleted = bool(data.get("remove_deleted", False))
+    remove_deleted = data.get("remove_deleted", False)
+    if not isinstance(remove_deleted, bool):
+        return jsonify({"error": "remove_deleted must be a boolean"}), 400
     sync_now = bool(data.get("sync_now", True))
 
     try:
@@ -102,10 +104,12 @@ def update_subscription(sub_id: int):
         return jsonify({"error": "Subscription not found"}), 404
 
     data = request.get_json(silent=True) or {}
+    if "remove_deleted" in data and not isinstance(data["remove_deleted"], bool):
+        return jsonify({"error": "remove_deleted must be a boolean"}), 400
     if "enabled" in data:
         sub.enabled = bool(data["enabled"])
     if "remove_deleted" in data:
-        sub.remove_deleted = bool(data["remove_deleted"])
+        sub.remove_deleted = data["remove_deleted"]
     db.session.commit()
     return jsonify({"subscription": sub.to_dict()}), 200
 
