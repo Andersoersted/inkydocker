@@ -1,0 +1,12 @@
+{
+  "driver": "2.7.1",
+  "files": {
+    "install.sh": "5171f4d4192aa0f49e644a347e6207ab6b0b365a3b7bf1bd4e098a2983cd4a81",
+    "manager.py": "57cf9ba4393b9a4108e7b39349a7ae8586bb1b9aef95a9415a90f012444691ae",
+    "manifest.json": "ec552aad07154ca3222bd4f5014bb2b26d3237d475510c609e6d5f0cb5e47e5d",
+    "manifest.sig": "fb5ee9f82115368559bfef908e227949e54003f4988b4e5ca2def93dadfcf03d",
+    "release.pem": "6a88c27da11d73faf967fda54d48f1ef8399021f51338f0a72aab886f6b04211",
+    "rpiinky-arm64.tar.gz": "9514967b1da8020fb3c8cad00700e90b023f92e2ae9177682f4fb864e6404506",
+    "rpiinky-armhf.tar.gz": "9149d84593109abb0c90e0d51a60b432926e8233ef04d13325d3468bf41884d2"
+  }
+}

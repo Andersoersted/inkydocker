@@ -79,24 +79,21 @@ def _find_existing_device(node_id: str | None, address: str | None) -> Device | 
 
 
 def _hub_url(override=""):
-    configured = AppSettings.get_singleton().hub_url or ""
+    configured = db.session.scalar(db.select(AppSettings.hub_url).limit(1)) or ""
     url = override.strip().rstrip("/") or configured.strip().rstrip("/") or request.host_url.rstrip("/")
     return pi_setup.validate_hub(url)
 
 
 @devices_bp.route("/setup-info", methods=["GET"])
 def get_setup_info():
-    settings = AppSettings.get_singleton()
     try:
         hub_url = _hub_url()
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
-    token = settings.pairing_token or ""
     response = jsonify(
         hub_url=hub_url,
-        pairing_token=token,
-        env_snippet=f"INKY_HUB_URL={hub_url}\nINKY_PAIRING_TOKEN={token}\nINKY_AUTO_ADOPT=true",
-        install_command=pi_setup.install_command(hub_url, token),
+        env_snippet=f"INKY_HUB_URL={hub_url}\nINKY_MODE=standalone",
+        install_command=pi_setup.install_command(hub_url, ""),
         inky_version=pi_setup.INKY_VERSION,
         pi_revision=pi_setup.PI_REVISION,
         pi_image={
@@ -136,12 +133,15 @@ def download_setup_bundle():
         return jsonify(error="Choose env, firstrun or cloud-init"), 400
 
     try:
+        url = _hub_url(str(data.get("hub_url") or ""))
+        name = pi_setup.single_line(str(data.get("friendly_name") or "Inky Display").strip())
+        invitation, token = managed_pi.invite(name, url)
         settings = {
-            "INKY_HUB_URL": _hub_url(str(data.get("hub_url") or "")),
-            "INKY_PAIRING_TOKEN": AppSettings.get_singleton().pairing_token or "",
-            "INKY_AUTO_ADOPT": "true" if data.get("auto_adopt", True) else "false",
+            "INKY_HUB_URL": url,
+            "INKY_PAIRING_TOKEN": token,
+            "INKY_INSECURE_LAN": str(int(url.startswith("http:"))),
             "INKY_DISABLE_UNATTENDED_UPDATES": "true" if data.get("disable_unattended_updates", False) else "false",
-            "INKY_FRIENDLY_NAME": pi_setup.single_line(str(data.get("friendly_name") or "").strip()),
+            "INKY_FRIENDLY_NAME": name,
         }
         if filename == "inky-node.env":
             content = "# Pairing settings for an installed Pi\n" + "".join(
@@ -154,14 +154,17 @@ def download_setup_bundle():
                 pi_setup.single_line(str(data.get("wifi_password") or "")),
                 str(data.get("wifi_country") or "DK").strip().upper(),
             )
+        db.session.commit()
     except ValueError as exc:
+        db.session.rollback()
         return jsonify(error=str(exc)), 400
     return Response(
         content,
         mimetype="application/octet-stream" if filename == "vendor-data" else (
             "text/x-shellscript" if filename == "firstrun.sh" else "text/plain"
         ),
-        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store",
+                 "X-Inky-Setup": invitation.id},
     )
 
 
@@ -468,6 +471,8 @@ def update_device(device_id: int):
         token_val = str(data["api_token"] or "").strip()
         device.api_token = token_val or None
     if "auto_update_enabled" in data:
+        if data["auto_update_enabled"] and device.pi_link and not (device.pi_link.details or {}).get("https"):
+            return jsonify(error="Remote updates require an HTTPS hub URL."), 400
         device.auto_update_enabled = bool(data["auto_update_enabled"])
     if "auto_update_kind" in data and not device.pi_link:
         kind = str(data["auto_update_kind"]).strip().lower()
@@ -502,6 +507,8 @@ def delete_device(device_id: int):
     device = db.session.get(Device, device_id)
     if not device:
         return jsonify({"error": "Device not found"}), 404
+    if device.pi_link:
+        managed_pi.forget(device.pi_link)
     db.session.delete(device)
     db.session.commit()
     return jsonify({"deleted": True}), 200
@@ -557,7 +564,7 @@ def node_status(device_id: int):
     if device.pi_link:
         device.online = managed_pi.connected(device)
         info = device.pi_link.details or {}
-        metrics = info.get("metrics", {})
+        metrics = managed_pi.metrics_for(device.pi_link)
         return jsonify(device=device.to_dict(), online=device.online, error=None,
                        info={**info, "available_revision": pi_setup.PI_REVISION},
                        metrics={"supported": bool(metrics), **metrics})
@@ -594,7 +601,7 @@ def node_metrics(device_id: int):
     if not device:
         return jsonify({"error": "Device not found"}), 404
     if device.pi_link:
-        metrics = (device.pi_link.details or {}).get("metrics", {})
+        metrics = managed_pi.metrics_for(device.pi_link)
         return jsonify(metrics={"supported": bool(metrics), **metrics})
     try:
         metrics = fetch_node_metrics(device.address, timeout=5.0, api_token=device.api_token)
@@ -694,8 +701,8 @@ def quick_upload_to_node(device_id: int):
         )
         jpeg_bytes = image_to_jpeg_bytes(final_img, quality=95)
         if device.pi_link:
-            managed_pi.queue_frame(device, jpeg_bytes, file.filename)
-            return jsonify(status="queued", device=device.to_dict())
+            job = managed_pi.queue_frame(device, jpeg_bytes, file.filename)
+            return jsonify(status="queued", device=device.to_dict(), delivery_id=job.delivery_id)
         send_image_to_device(
             device.address,
             jpeg_bytes,

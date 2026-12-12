@@ -6,7 +6,7 @@ import json
 from datetime import datetime
 from typing import List, Optional
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.extensions import db
@@ -17,6 +17,9 @@ class ContentItem(db.Model):
     """Unified media item representing a photo, webpage snapshot, or smart widget."""
 
     __tablename__ = "content_items"
+    __table_args__ = (
+        Index("ix_content_items_created_id", "created_at", "id"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     kind: Mapped[str] = mapped_column(String(32), nullable=False, default="photo")
@@ -72,7 +75,8 @@ class ContentItem(db.Model):
         self.widget_config_json = json.dumps(value or {})
 
     def to_dict(self) -> dict:
-        ts = int(self.updated_at.timestamp()) if self.updated_at else 0
+        # Replacing an album original can keep its filename within the same second.
+        ts = int(self.updated_at.timestamp() * 1_000_000) if self.updated_at else 0
         return {
             "id": self.id,
             "kind": self.kind,
@@ -140,6 +144,9 @@ class SendHistory(db.Model):
     """Audit log of images pushed to e-ink displays."""
 
     __tablename__ = "send_history"
+    __table_args__ = (
+        Index("ix_history_device_force_id", "device_id", "force", "id"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     immich_album_id: Mapped[Optional[str]] = mapped_column(String(128))
@@ -151,6 +158,15 @@ class SendHistory(db.Model):
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="success")
     message: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    delivery_id: Mapped[Optional[str]] = mapped_column(String(32), unique=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    # JPEG bytes live only until the job finishes or is superseded.
+    jpeg: Mapped[Optional[bytes]] = mapped_column(LargeBinary, deferred=True)
+    byte_count: Mapped[Optional[int]] = mapped_column(Integer)
+    digest: Mapped[Optional[str]] = mapped_column(String(64))
+    force: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    profile: Mapped[Optional[str]] = mapped_column(String(64))
+    geometry: Mapped[Optional[str]] = mapped_column(String(64))
     sent_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     content: Mapped[Optional[ContentItem]] = relationship(
@@ -165,5 +181,7 @@ class SendHistory(db.Model):
             "device_id": self.device_id,
             "status": self.status,
             "message": self.message,
+            "delivery_id": self.delivery_id,
+            "completed_at": self.completed_at.isoformat() if self.completed_at else None,
             "sent_at": self.sent_at.isoformat() if self.sent_at else None,
         }

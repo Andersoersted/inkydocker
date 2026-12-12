@@ -41,7 +41,7 @@ echo "Building and pushing ${IMAGE_REF} (USE_GPU=${USE_GPU})"
 
 DOCKER_USERNAME="$DOCKER_USERNAME" \
 IMAGE_TAG="$IMAGE_TAG" \
-USE_GPU="$USE_GPU" \
+USE_GPU="$USE_GPU" IMAGE_SUFFIX="$TAG_SUFFIX" \
   docker compose build
 
 echo "Logging in to Docker Hub..."

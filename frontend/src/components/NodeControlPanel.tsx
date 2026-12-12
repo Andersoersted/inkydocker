@@ -24,6 +24,7 @@ import {
   WifiOff,
 } from 'lucide-react'
 import { api, type Device, type NodeAction } from '../api/client'
+import { DeliveryStatus } from './DeliveryStatus'
 
 interface NodeControlPanelProps {
   device: Device
@@ -137,9 +138,11 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
   ])
 
   const statusQuery = useQuery({
-    queryKey: ['node-status', device.id],
+    // Probing a standalone display updates last_seen_at. Keep this query
+    // independent of managed device events to avoid triggering another probe.
+    queryKey: [device.managed ? 'node-status' : 'standalone-status', device.id],
     queryFn: () => api.getNodeStatus(device.id),
-    refetchInterval: 10_000,
+    refetchInterval: device.managed ? false : 10_000,
   })
 
   const logsQuery = useQuery({
@@ -152,14 +155,19 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
     queryKey: ['node-history', device.id],
     queryFn: () => api.deviceHistory(device.id),
     enabled: tab === 'history',
-    refetchInterval: tab === 'history' && device.managed ? 10_000 : false,
   })
 
-  const liveDevice = statusQuery.data?.device ?? device
-  const isOnline = statusQuery.data ? statusQuery.data.online : device.online
+  const liveDevice = device.managed ? device : (statusQuery.data?.device ?? device)
+  const isOnline = liveDevice.online
   const metrics = statusQuery.data?.metrics
   const info = statusQuery.data?.info
+  const maintenanceDisabled = device.managed && info?.https !== true
   const current = !!info?.revision && info.revision === info.available_revision
+  useEffect(() => {
+    if (notice?.type !== 'ok') return
+    const timer = setTimeout(() => setNotice(null), 3000)
+    return () => clearTimeout(timer)
+  }, [notice])
   useEffect(() => {
     if (liveDevice.managed && liveDevice.last_sent_at) {
       setPreviewFailed(false)
@@ -181,7 +189,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
         (typeof res.result?.message === 'string' && res.result.message) ||
         `Action '${action}' completed.`
       flash('ok', msg)
-      if (action === 'clear' || action === 'test') {
+      if (!device.managed && (action === 'clear' || action === 'test')) {
         setPreviewFailed(false)
         setPreviewTs(Date.now())
       }
@@ -218,10 +226,12 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
     setNotice(null)
     try {
       await api.uploadDirectToNode(device.id, file)
-      flash('ok', device.managed ? 'Photo queued. The preview will update after the display refreshes.' : `Sent "${file.name}" to ${liveDevice.friendly_name}.`)
-      setPreviewFailed(false)
-      setPreviewTs(Date.now())
-      historyQuery.refetch()
+      flash('ok', device.managed ? 'Photo accepted for delivery.' : `Sent "${file.name}" to ${liveDevice.friendly_name}.`)
+      if (!device.managed) {
+        setPreviewFailed(false)
+        setPreviewTs(Date.now())
+      }
+      if (tab === 'history') historyQuery.refetch()
       onChanged()
     } catch (err) {
       flash('err', (err as Error).message)
@@ -352,7 +362,14 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
 
       {liveDevice.managed && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white px-4 py-3 text-xs text-stone-600">
-          <span>{liveDevice.frame_pending ? 'Waiting for the Pi to confirm the new image…' : 'This display checks in automatically.'}</span>
+          <div className="flex flex-wrap items-center gap-2" role="status">
+            <DeliveryStatus status={liveDevice.delivery_status} />
+            {liveDevice.maintenance ? <span>{liveDevice.maintenance === 'reboot' ? 'Restart' : 'Update'} {liveDevice.maintenance_status}</span>
+              : liveDevice.delivery_status === 'error' ? 'Refresh failed. See Recent Sends for details.'
+              : liveDevice.delivery_status === 'unchanged' ? 'The same image was already on the screen.'
+              : liveDevice.frame_pending ? 'Waiting for display confirmation…'
+              : liveDevice.last_sent_at ? 'Preview confirmed by the display.' : 'Ready for the first image.'}
+          </div>
           <a className="font-medium underline" href={`http://${liveDevice.address}/`} target="_blank" rel="noreferrer">Open local status page ↗</a>
         </div>
       )}
@@ -396,14 +413,14 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
             </div>
 
             <div className="relative overflow-hidden rounded-xl border border-stone-200 bg-stone-100 aspect-[5/3] flex items-center justify-center">
-              {!previewFailed ? (
+              {!previewFailed && (!liveDevice.managed || liveDevice.last_sent_at) ? (
                 <img
                   src={api.getNodePreviewUrl(device.id, previewTs)}
                   alt="Current e-ink screen"
                   onError={() => setPreviewFailed(true)}
                   className="h-full w-full object-contain"
                 />
-              ) : liveDevice.last_sent ? (
+              ) : !liveDevice.managed && liveDevice.last_sent ? (
                 <img
                   src={liveDevice.last_sent.thumbnail_url}
                   alt={liveDevice.last_sent.title}
@@ -412,7 +429,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
               ) : (
                 <div className="flex flex-col items-center gap-2 text-stone-400">
                   <ImageIcon className="h-8 w-8" />
-                  <span className="text-xs">{device.managed ? 'Send a photo to see the first preview' : 'No live screen preview available'}</span>
+                  <span className="text-xs">{device.managed && !liveDevice.last_sent_at ? 'Send a photo to see the first preview' : 'No live screen preview available'}</span>
                 </div>
               )}
             </div>
@@ -527,7 +544,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                   </div>
                 ) : (
                   <div className="rounded-xl border border-dashed border-stone-200 bg-stone-50 px-4 py-6 text-center text-xs text-stone-500">
-                    {isOnline
+                    {device.managed ? 'Waiting for the display to report its metrics.' : isOnline
                       ? 'This node does not expose /api/v1/metrics. Update inky-node for live telemetry.'
                       : 'Connect the node to view live CPU, memory, disk, and temperature metrics.'}
                   </div>
@@ -542,10 +559,13 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                     : 'Remote maintenance commands executed directly on this Raspberry Pi node.'}
                 </p>
 
+                {device.managed && info?.https === false && (
+                  <p className="mb-3 text-xs text-amber-800">Updates and reboots require an HTTPS hub connection.</p>
+                )}
                 <div className={`grid grid-cols-1 gap-2.5 ${device.managed ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
                   <button
                     type="button"
-                    disabled={busyAction !== null}
+                    disabled={busyAction !== null || maintenanceDisabled || !!liveDevice.maintenance}
                     onClick={() =>
                       handleAction(
                         'update',
@@ -577,7 +597,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                   )}
                   <button
                     type="button"
-                    disabled={busyAction !== null}
+                    disabled={busyAction !== null || maintenanceDisabled || !!liveDevice.maintenance}
                     onClick={() =>
                       handleAction('reboot', `Reboot ${liveDevice.friendly_name} now?`)
                     }
@@ -605,7 +625,8 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                   <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-stone-700">
                     <input
                       type="checkbox"
-                      checked={autoUpdateEnabled}
+                      disabled={maintenanceDisabled}
+                      checked={!maintenanceDisabled && autoUpdateEnabled}
                       onChange={(e) => setAutoUpdateEnabled(e.target.checked)}
                       className="h-4 w-4 rounded border-stone-300"
                     />
@@ -683,7 +704,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                     </div>
                     <button
                       type="submit"
-                      disabled={savingUpdateSchedule}
+                      disabled={savingUpdateSchedule || maintenanceDisabled}
                       className="rounded-xl bg-stone-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-50"
                     >
                       {savingUpdateSchedule ? 'Saving…' : 'Save Update Schedule'}
@@ -854,21 +875,16 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                         <p className="font-medium text-stone-800">
                           {row.content_title || row.message || 'Image push'}
                         </p>
-                        {row.sent_at && (
+                        {row.status === 'error' && row.content_title && (
+                          <p className="text-red-700">{row.message}</p>
+                        )}
+                        {(row.completed_at || row.sent_at) && (
                           <p className="text-[11px] text-stone-400">
-                            {new Date(row.sent_at).toLocaleString()}
+                            {new Date(row.completed_at || row.sent_at!).toLocaleString()}
                           </p>
                         )}
                       </div>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                          row.status === 'success'
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : row.status === 'error' ? 'bg-red-50 text-red-700' : 'bg-stone-100 text-stone-600'
-                        }`}
-                      >
-                        {row.status}
-                      </span>
+                      <DeliveryStatus status={row.status} />
                     </div>
                   ))}
                 </div>

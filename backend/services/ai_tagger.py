@@ -11,6 +11,7 @@ from flask import current_app
 from werkzeug.local import LocalProxy
 
 from backend.extensions import db
+from backend.services.events import publish
 from backend.models import AppSettings, ContentItem
 from backend.services.tagging_models import (
     FILES, is_ai_available, model_folder, prepare_model,
@@ -140,6 +141,8 @@ class BackgroundTaggingQueue:
             with self._lock:
                 if generation != self._generation:
                     return False
+                if state != self._state or int(progress * 20) != int(self._progress * 20):
+                    publish("ai-status")
                 self._state, self._progress = state, progress
                 return True
 
@@ -198,6 +201,7 @@ class BackgroundTaggingQueue:
                     return
             if content_id is None:
                 self._prepare(model_id, generation)
+                publish('ai-status')
                 continue
             try:
                 with self._app.app_context():
@@ -217,6 +221,7 @@ class BackgroundTaggingQueue:
             finally:
                 with self._lock:
                     self._active_item_id = None
+                publish('ai-status')
 
 
 tagging_queue = LocalProxy(lambda: current_app.extensions["tagging_queue"])

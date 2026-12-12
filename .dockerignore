@@ -72,5 +72,5 @@ test_*.py
 # Temporary files
 *.log
 *.tmp
-# Generated from pinned sources by the Pi build stage
-backend/pi/
+gateway/target/
+backend/pi/*.img.xz*

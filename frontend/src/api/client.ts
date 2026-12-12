@@ -9,6 +9,9 @@ export interface LastSentPreview {
 export interface Device {
   managed: boolean
   frame_pending: boolean
+  delivery_status: 'queued' | 'refreshing' | 'success' | 'unchanged' | 'error' | null
+  maintenance: 'update' | 'reboot' | null
+  maintenance_status: 'queued' | 'accepted' | 'success' | 'error' | null
   id: number
   friendly_name: string
   address: string
@@ -170,7 +173,7 @@ export interface ImmichSubscription {
 }
 
 export interface LocalAlbum extends ImmichSubscription {
-  content_ids: number[]
+  cover_url: string | null
 }
 
 export interface ImmichRemoteAlbum {
@@ -222,6 +225,8 @@ export interface SendHistoryRow {
   status: string
   message: string | null
   sent_at: string | null
+  completed_at: string | null
+  delivery_id: string | null
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -338,16 +343,15 @@ export const api = {
   },
 
   // Content
-  listContent: (params?: { kind?: string; q?: string; favorite?: boolean; page?: number }) => {
-    const qs = new URLSearchParams()
-    if (params?.kind && params.kind !== 'all') qs.set('kind', params.kind)
-    if (params?.q) qs.set('q', params.q)
-    if (params?.favorite) qs.set('favorite', 'true')
-    if (params?.page) {
-      qs.set('page', String(params.page))
-      qs.set('per_page', '100')
-    }
-    return request<{ items: ContentItem[]; total: number }>(`/api/v1/content?${qs.toString()}`)
+  getContent: (id: number) => request<{ item: ContentItem }>(`/api/v1/content/${id}`),
+  listContent: (params: { kind: string; q: string; favorite: boolean; album: string;
+      page: number; perPage: number }, signal: AbortSignal) => {
+    const qs = new URLSearchParams({ page: String(params.page), per_page: String(params.perPage) })
+    if (params.kind !== 'all') qs.set('kind', params.kind)
+    if (params.q) qs.set('q', params.q)
+    if (params.favorite) qs.set('favorite', 'true')
+    if (params.album) qs.set('album', params.album)
+    return request<{ items: ContentItem[]; total: number }>(`/api/v1/content?${qs}`, { signal })
   },
   uploadPhotos: (files: FileList | File[]) => {
     const form = new FormData()
@@ -449,7 +453,7 @@ export const api = {
     }),
   listImmichAlbums: () => request<{ albums: ImmichRemoteAlbum[] }>('/api/v1/immich/albums'),
   listImmichSubscriptions: () =>
-    request<{ subscriptions: LocalAlbum[] }>('/api/v1/immich/subscriptions'),
+    request<{ subscriptions: LocalAlbum[] }>('/api/v1/immich/subscriptions?summary=1'),
   subscribeImmichAlbum: (payload: {
     immich_album_id: string
     remove_deleted?: boolean

@@ -1,14 +1,14 @@
-"""Pair one Raspberry Pi, then accept only its own authenticated check-ins."""
+"""Enroll a Raspberry Pi and authorize its gateway session and work."""
 
-import base64
-from datetime import timedelta, timezone
+import os
+from datetime import timezone
 import hashlib
 from ipaddress import ip_address
 import re
 import secrets
 from urllib.parse import urlsplit
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, current_app, jsonify, request
 from sqlalchemy.exc import IntegrityError
 
 from backend.extensions import db
@@ -17,7 +17,6 @@ from backend.services import managed_pi, pi_setup, pi_ssh
 from backend.services.time_helpers import utcnow
 
 pi_bp = Blueprint("pi", __name__, url_prefix="/api/v1/pi")
-LIFETIME = timedelta(hours=24)
 PHASES = ("installing", "install_error", "rebooting", "detecting", "first_image", "display_error")
 
 
@@ -26,15 +25,12 @@ def _hash(token):
 
 
 def _expired(link):
-    return not link.device_id and link.created_at.replace(tzinfo=timezone.utc) < utcnow() - LIFETIME
+    return not link.device_id and link.created_at.replace(tzinfo=timezone.utc) < utcnow() - managed_pi.INVITATION_TTL
 
 
 def _url(value):
     configured = (AppSettings.get_singleton().hub_url or "").strip()
     url = pi_setup.validate_hub((value or configured or request.host_url).strip().rstrip("/"))
-    host = urlsplit(url).hostname
-    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
-        raise ValueError("Use the hub’s LAN address or HTTPS domain so the Pi can reach it.")
     return url
 
 
@@ -70,16 +66,11 @@ def setup():
         return jsonify(error="Open the hub over HTTPS or use the copyable command."), 400
     try:
         name = pi_setup.single_line(str(data.get("name") or "").strip())
-        if not name or len(name) > 80:
-            raise ValueError("Choose a display name of up to 80 characters.")
         url = _url(str(data.get("hub_url") or ""))
+        link, token = managed_pi.invite(name, url)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
-    token = "pair_" + secrets.token_urlsafe(32)
-    link = PiLink(name=name, key_hash=_hash(token), details={"https": url.startswith("https://")})
-    db.session.execute(db.delete(PiLink).where(PiLink.device_id.is_(None), PiLink.created_at < utcnow() - LIFETIME))
-    db.session.add(link)
     db.session.commit()
     response = {"id": link.id}
     if method == "command":
@@ -108,113 +99,134 @@ def status(identity):
     if not link:
         return jsonify(error="This setup is no longer available. Start again."), 404
     return jsonify(phase="expired" if _expired(link) else link.phase, name=link.name,
-                   device=link.device.to_dict() if link.device else None)
+                   device=link.device.to_dict() if link.phase == "ready" and link.device else None)
 
 
 @pi_bp.delete("/setup/<identity>")
 def revoke(identity):
-    db.session.execute(db.delete(PiLink).where(PiLink.id == identity, PiLink.device_id.is_(None)))
+    managed_pi.lock_queue()
+    link = db.session.get(PiLink, identity)
+    if link and not link.device_id:
+        db.session.delete(link)
+    elif link and link.phase == "connecting":
+        db.session.delete(link.device)
     db.session.commit()
     return jsonify(ok=True)
 
 
-@pi_bp.post("/check-in")
-def check_in():
-    # This is the only route intended for devices outside the dashboard login.
-    request.max_content_length = 16384
-    key = request.headers.get("X-Inky-Key", "")
-    if not re.fullmatch(r"(pair|dev)_[A-Za-z0-9_-]{43}", key):
-        return jsonify(error="Unauthorized"), 401
-    digest = _hash(key)
-    link = db.session.scalar(db.select(PiLink).where(PiLink.key_hash == digest))
-    if not link or _expired(link) or bool(link.device_id) != key.startswith("dev_"):
-        return jsonify(error="Unauthorized"), 401
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        return jsonify(error="Invalid payload"), 400
-    phase = data.get("phase")
-    if not link.device_id and phase in PHASES:
-        db.session.execute(db.update(PiLink).where(PiLink.key_hash == digest).values(phase=phase))
-        db.session.commit()
-        return jsonify(ok=True)
+def _info(link, data):
     resolution = data.get("resolution")
-    if (phase != "ready" or not isinstance(resolution, list) or len(resolution) != 2 or
+    if (not isinstance(resolution, list) or len(resolution) != 2 or
             not all(type(side) is int and 1 <= side <= 4096 for side in resolution)):
-        return jsonify(error="Invalid display information"), 400
-    try:
-        ip = ip_address(data.get("address", ""))
-        if ip.is_loopback or ip.is_unspecified or ip.is_multicast or ip.is_link_local or "%" in str(ip):
-            raise ValueError
-    except (TypeError, ValueError):
-        return jsonify(error="Invalid address"), 400
-    address = f"[{ip}]" if ip.version == 6 else str(ip)
+        raise ValueError("Invalid display dimensions")
+    ip = ip_address(str(data.get("address", "")))
+    if ip.is_unspecified or ip.is_multicast or "%" in str(ip):
+        raise ValueError("Invalid display address")
     device = link.device
-    if device and data.get("resume"):
-        # A reinstall authenticates with the existing display key as well as a fresh invitation.
-        invitation = db.session.scalar(db.select(PiLink).where(
-            PiLink.device_id.is_(None), PiLink.key_hash == _hash(str(data["resume"]))))
-        if not invitation or _expired(invitation):
-            return jsonify(error="Invalid invitation"), 401
-        identity = invitation.id
-        link.details = invitation.details
-        db.session.delete(invitation)
-        db.session.flush()
-        link.id = identity
-    if not device:
-        permanent_hash = str(data.get("device_hash", ""))
-        if not re.fullmatch("[0-9a-f]{64}", permanent_hash):
-            return jsonify(error="Missing device credential"), 400
-        # Compare-and-swap prevents a second Pi using a copied setup file.
-        try:
-            changed = db.session.execute(db.update(PiLink).where(PiLink.id == link.id,
-                PiLink.key_hash == digest, PiLink.device_id.is_(None)).values(key_hash=permanent_hash))
-            if changed.rowcount != 1:
-                db.session.rollback()
-                return jsonify(error="Already paired"), 409
-            device = Device(friendly_name=link.name, address=address, node_id=f"pi-{link.id}",
-                            auto_update_enabled=True, auto_update_kind="app")
-            link.device = device
-            link.phase = "ready"
-            db.session.add(device)
-            db.session.flush()
-        except IntegrityError:
-            db.session.rollback()
-            return jsonify(error="This Pi is already linked. Authenticate with the existing device key."), 409
-
-    device.address = address
+    device.address = f"[{ip}]" if ip.version == 6 else str(ip)
     device.hostname = str(data.get("hostname") or "")[:128]
     device.display_name = str(data.get("model") or "Inky")[:128]
     device.resolution = "x".join(map(str, resolution))
     device.node_version = str(data.get("version") or "")[:64]
     device.capabilities = ["managed", "preview", "metrics", "update", "clear", "test"]
-    device.online = True
     device.last_seen_at = utcnow()
-    metrics = data.get("metrics") or {}
     link.details = {
         "https": (link.details or {}).get("https", False),
         **{field: str(data.get(field) or "")[:100] for field in ("os", "revision", "inky_version")},
-        "metrics": {k + "_percent": v for k, v in (metrics.items() if isinstance(metrics, dict) else [])
-                    if k in ("cpu", "memory", "disk") and type(v) in (float, int) and 0 <= v <= 100},
     }
-    result = {"orientation": device.orientation}
-    if link.frame_id and link.frame_id == data.get("shown"):
-        managed_pi.acknowledge(link)
-    if link.frame_id:
-        result["frame"] = {"id": link.frame_id, "jpeg": base64.b64encode(link.frame).decode()}
-    elif link.maintenance == "reboot":
-        link.maintenance = None
-        result["reboot"] = True
-    elif link.maintenance == "update":
-        link.maintenance = None
-        result["update"] = pi_setup.PI_REVISION
-        device.last_update_status = "installing"
-        device.last_update_message = "Installing the tested display release"
-    elif device.last_update_status == "installing":
-        if link.details["revision"] == pi_setup.PI_REVISION:
-            device.last_update_status = "success"
-            device.last_update_message = "Display software is up to date"
-        elif data.get("failed_revision") == pi_setup.PI_REVISION:
-            device.last_update_status = "error"
-            device.last_update_message = "Update failed. The previous version is running."
+
+
+def _pair(link, data):
+    phase = data.get("phase")
+    if phase in PHASES:
+        link.phase = phase
+    elif phase == "ready":
+        permanent_hash = str(data.get("device_hash", ""))
+        if not re.fullmatch("[0-9a-f]{64}", permanent_hash):
+            return jsonify(error="Missing device credential"), 400
+        # The same SQLite transaction consumes the invitation and creates
+        # exactly one device. The device saved its permanent key before POST.
+        link.key_hash = permanent_hash
+        link.device = Device(friendly_name=link.name, address="", node_id=f"pi-{link.id}",
+                             auto_update_enabled=bool((link.details or {}).get("https")), auto_update_kind="app")
+        link.phase = "connecting"
+        _info(link, data)
+    else:
+        return jsonify(error="Invalid setup phase"), 400
     db.session.commit()
-    return jsonify(result)
+    return jsonify(ok=True)
+
+
+@pi_bp.post("/internal/<operation>")
+def gateway(operation):
+    """Private Unix-socket API. No management proxy request can supply the secret."""
+    request.max_content_length = 16384
+    expected = os.environ.get("INKY_INTERNAL_TOKEN") or ("testing" if current_app.testing else "")
+    if not expected or not secrets.compare_digest(
+        expected.encode(), request.headers.get("X-Inky-Internal", "").encode()
+    ):
+        return jsonify(error="Not found"), 404
+    key = request.headers.get("X-Inky-Key", "")
+    prefix = "pair_" if operation == "pair" else "dev_"
+    if not re.fullmatch(prefix + r"[A-Za-z0-9_-]{43}", key):
+        return jsonify(error="Unauthorized"), 401
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="Invalid message"), 400
+    if operation not in ("auth", "poll", "heartbeat"):
+        managed_pi.lock_queue()
+    link = db.session.scalar(db.select(PiLink).filter_by(key_hash=_hash(key)))
+    if not link or _expired(link) or bool(link.device_id) != (operation != "pair"):
+        return jsonify(error="Unauthorized"), 401
+    try:
+        if operation == "pair":
+            return _pair(link, data)
+        if operation == "auth":
+            return jsonify(device_id=link.device_id)
+        if operation == "hello":
+            info = data.get("info")
+            if not isinstance(info, dict):
+                return jsonify(error="Missing device information"), 400
+            _info(link, info)
+            link.session_id = secrets.token_hex(16)
+            link.device.online = True
+            link.phase = "ready"
+            managed_pi.reconnect(link, data.get("shown"))
+            # Capture this generation before commit expires ORM objects. A
+            # competing hello must not lend the new token to the older socket.
+            response = jsonify(session=link.session_id, device_id=link.device_id,
+                               orientation=link.device.orientation)
+            managed_pi.observe(link, info.get("metrics"))
+            db.session.commit()
+            return response
+        if not link.session_id or link.session_id != request.headers.get("X-Inky-Session"):
+            return jsonify(error="Connection replaced"), 409
+        if operation == "heartbeat":
+            return jsonify(changed=managed_pi.observe(link, data.get("metrics")))
+        if operation == "poll":
+            return jsonify(work=managed_pi.work(link), orientation=link.device.orientation)
+        if operation == "disconnect":
+            managed_pi.forget(link)
+            link.device.online = False
+            link.device.last_seen_at = utcnow()
+            link.session_id = None
+        elif operation == "need":
+            return Response(managed_pi.dispatch(link, data.get("id")), mimetype="image/jpeg")
+        elif operation in ("ack", "failed"):
+            managed_pi.acknowledge(link, data.get("id"), data.get("sha256"),
+                                   matched=data.get("matched") is True, failed=operation == "failed")
+        elif operation == "result":
+            managed_pi.command_result(link, data.get("id"), data.get("status"))
+        else:
+            return jsonify(error="Unknown action"), 400
+        db.session.commit()
+        if operation in ("ack", "failed"):
+            current_app.logger.info("delivery=%s event=%s matched=%s", data.get("id"), operation,
+                                    data.get("matched") is True)
+        return jsonify(ok=True)
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify(error="Already paired"), 409
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify(error=str(exc)), 400 if operation in ("pair", "hello") else 409

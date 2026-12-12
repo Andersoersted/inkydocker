@@ -56,7 +56,16 @@ def initialize_database() -> None:
             "immich_quality": "VARCHAR(20)",
             "immich_checksum": "VARCHAR(128)",
         },
-        "send_history": {"immich_album_id": "VARCHAR(128)"},
+        "send_history": {
+            "immich_album_id": "VARCHAR(128)", "delivery_id": "VARCHAR(32)", "completed_at": "DATETIME",
+            "jpeg": "BLOB", "byte_count": "INTEGER", "digest": "VARCHAR(64)", "profile": "VARCHAR(64)",
+            "force": "BOOLEAN NOT NULL DEFAULT 1", "geometry": "VARCHAR(64)",
+        },
+        "pi_links": {
+            "command_id": "VARCHAR(32)", "command_manifest": "VARCHAR(64)", "command_status": "VARCHAR(16)",
+            "session_id": "VARCHAR(32)", "refreshing_id": "INTEGER REFERENCES send_history(id) ON DELETE SET NULL",
+            "delivery_status": "VARCHAR(16)", "confirmed_sha256": "VARCHAR(64)", "confirmed_profile": "VARCHAR(64)",
+        },
         "schedule_rules": {
             "monthly_day": "INTEGER",
             "immich_album_id": "VARCHAR(128)",
@@ -90,6 +99,16 @@ def initialize_database() -> None:
             for (table, name), definition in missing.items():
                 conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
         current_app.logger.info("Added %d missing database columns", len(missing))
+
+    # No live session survives a backend restart. The gateway reconnects and
+    # reconciles durable receipts before reoffering any pending job.
+    from backend.models import Device, PiLink
+    if db.session.scalar(db.select(PiLink.id).where(PiLink.session_id.is_not(None)).limit(1)):
+        db.session.execute(db.update(Device).where(
+            Device.id.in_(db.select(PiLink.device_id).where(PiLink.session_id.is_not(None)))
+        ).values(online=False))
+        db.session.execute(db.update(PiLink).where(PiLink.session_id.is_not(None)).values(session_id=None))
+        db.session.commit()
 
     # Only seed a new installation or a hub crossing the OpenCLIP upgrade.
     # Later choices, including turning tagging off, survive a redeploy.

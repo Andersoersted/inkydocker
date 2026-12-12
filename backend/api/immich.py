@@ -5,7 +5,7 @@ from __future__ import annotations
 from flask import Blueprint, Response, jsonify, request
 
 from backend.extensions import db
-from backend.models import ImmichAlbum, ImmichAsset
+from backend.models import ContentItem, ImmichAlbum, ImmichAsset
 from backend.services.immich_client import ImmichClientError
 from backend.services.immich_sync import (
     get_immich_client,
@@ -70,6 +70,25 @@ def list_immich_albums():
 
 @immich_bp.route("/subscriptions", methods=["GET"])
 def list_subscriptions():
+    if request.args.get("summary") == "1":
+        # The Library only needs a count and one cover. Aggregate in SQLite
+        # instead of shipping (and joining) every asset ID in the browser.
+        covers = db.select(
+            ImmichAsset.album_id,
+            db.func.count().label("size"),
+            db.func.min(ImmichAsset.content_id).label("cover_id"),
+        ).group_by(ImmichAsset.album_id).subquery()
+        rows = db.session.execute(
+            db.select(ImmichAlbum, covers.c.size, ContentItem)
+            .outerjoin(covers, covers.c.album_id == ImmichAlbum.id)
+            .outerjoin(ContentItem, ContentItem.id == covers.c.cover_id)
+            .order_by(ImmichAlbum.name, ImmichAlbum.id)
+        )
+        return jsonify(subscriptions=[
+            {**album.to_dict(), "asset_count": size or 0,
+             "cover_url": cover.to_dict()["thumbnail_url"] if cover else None}
+            for album, size, cover in rows
+        ])
     # Local membership stays available offline, including empty and same-name
     # albums. Use one query for all links instead of loading each photo.
     subs = db.session.scalars(db.select(ImmichAlbum).order_by(ImmichAlbum.name, ImmichAlbum.id))

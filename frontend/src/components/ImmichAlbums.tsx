@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { CalendarPlus, Images, LayoutGrid, RefreshCw } from 'lucide-react'
-import { api, type ContentItem, type LocalAlbum } from '../api/client'
+import { api, type LocalAlbum } from '../api/client'
 
 export function useImmichAlbums(enabled = true) {
   return useQuery({
@@ -9,7 +9,6 @@ export function useImmichAlbums(enabled = true) {
     queryFn: () => api.listImmichSubscriptions().then(r => r.subscriptions.filter(a => a.enabled)),
     enabled,
     staleTime: 0,
-    refetchInterval: 60_000,
   })
 }
 
@@ -19,17 +18,15 @@ export function albumLabel(album: LocalAlbum, albums: LocalAlbum[]) {
     : album.name
 }
 
-export function ImmichAlbums({ albums, selected, items, onSelect, onRotate, onRefresh }: {
+export function ImmichAlbums({ albums, selected, onSelect, onRotate, onRefresh }: {
   albums: LocalAlbum[]
   selected?: LocalAlbum
-  items: ContentItem[]
   onSelect: (id: string) => void
   onRotate: (album: LocalAlbum) => void
   onRefresh: () => void
 }) {
   const [syncing, setSyncing] = useState<number>()
   const [notice, setNotice] = useState('')
-  const covers = new Map(items.map(item => [item.id, item.thumbnail_url]))
   const strip = useRef<HTMLDivElement>(null)
   useEffect(() => {
     function revealSelection() {
@@ -80,14 +77,14 @@ export function ImmichAlbums({ albums, selected, items, onSelect, onRotate, onRe
           <LayoutGrid className="h-4 w-4" /> All items
         </button>
         {albums.map(album => {
-          const cover = covers.get(album.content_ids[0])
+          const cover = album.cover_url
           const issue = ['error', 'warning'].includes(album.last_sync_status ?? '')
           return (
             <button type="button" key={album.id} aria-pressed={album.id === selected?.id} title={albumLabel(album, albums)}
               onClick={() => { setNotice(''); onSelect(album.immich_album_id) }}
               className="flex w-60 shrink-0 items-center gap-3 rounded-xl border border-stone-200 bg-white p-2 text-left transition hover:border-stone-400 aria-pressed:border-emerald-600 aria-pressed:bg-emerald-50">
               {cover
-                ? <img alt="" src={cover} className="h-12 w-14 shrink-0 rounded-lg object-cover" />
+                ? <img alt="" src={cover} loading="lazy" className="h-12 w-14 shrink-0 rounded-lg object-cover" />
                 : <span className="grid h-12 w-14 shrink-0 place-items-center rounded-lg bg-stone-100 text-stone-400"><Images className="h-5 w-5" /></span>}
               <span className="min-w-0">
                 <span className="flex gap-1 text-sm font-medium text-stone-900">

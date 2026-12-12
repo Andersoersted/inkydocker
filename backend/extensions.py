@@ -22,6 +22,8 @@ def _configure_sqlite_pragmas(dbapi_connection, _connection_record) -> None:
     """Enable WAL journaling, foreign key enforcement, and busy timeout on SQLite."""
     if not isinstance(dbapi_connection, SQLite3Connection):
         return
+    # SQLite's built-in lower() only folds ASCII characters.
+    dbapi_connection.create_function("inky_casefold", 1, str.casefold, deterministic=True)
     cursor = dbapi_connection.cursor()
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.execute("PRAGMA journal_mode=WAL")

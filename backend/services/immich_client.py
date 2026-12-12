@@ -12,7 +12,7 @@ import httpx
 from PIL import Image
 from werkzeug.utils import secure_filename
 
-from backend.services.image_processing import auto_orient_image
+from backend.services.image_processing import auto_orient_image, save_thumbnail
 
 
 class ImmichClientError(RuntimeError):
@@ -44,22 +44,25 @@ def build_local_filename(asset_id: str, original_filename: str | None) -> str:
     return f"immich_{clean_id}_{stem}.jpg"
 
 
-def save_original(content: bytes, dest_path: str) -> tuple[str, int, int]:
+def save_original(content: bytes, dest_path: str, *, thumbnail_path: str | None = None) -> tuple[str, int, int]:
     """Validate the download, keeping its exact bytes and upright crop dimensions."""
     with Image.open(BytesIO(content)) as source:
         source.load()
-        width, height = auto_orient_image(source).size
+        oriented = auto_orient_image(source)
+        width, height = oriented.size
         extension = {
             "JPEG": "jpg", "PNG": "png", "WEBP": "webp", "GIF": "gif",
             "HEIF": "heic", "AVIF": "avif", "TIFF": "tif", "BMP": "bmp",
         }.get(source.format, "bin")
-    filename = os.path.splitext(dest_path)[0] + "." + extension
-    with open(filename, "wb") as file:
-        file.write(content)
+        filename = os.path.splitext(dest_path)[0] + "." + extension
+        with open(filename, "wb") as file:
+            file.write(content)
+        if thumbnail_path:
+            save_thumbnail(oriented, thumbnail_path)
     return filename, width, height
 
 
-def save_image_bytes_as_jpeg(content: bytes, dest_path: str) -> tuple[int, int]:
+def save_image_bytes_as_jpeg(content: bytes, dest_path: str, *, thumbnail_path: str | None = None) -> tuple[int, int]:
     """Decode image bytes, auto-orient, convert to RGB JPEG atomically, and return (w, h)."""
     if not content:
         raise ImmichClientError("Downloaded empty image payload from Immich")
@@ -86,6 +89,8 @@ def save_image_bytes_as_jpeg(content: bytes, dest_path: str) -> tuple[int, int]:
                     else:
                         img.save(f, format="JPEG", quality=97, subsampling=0)
                 os.replace(tmp_path, dest_path)
+                if thumbnail_path:
+                    save_thumbnail(img, thumbnail_path)
             except Exception:
                 if os.path.exists(tmp_path):
                     os.remove(tmp_path)

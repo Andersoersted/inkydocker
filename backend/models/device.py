@@ -75,6 +75,9 @@ class Device(db.Model):
             self.capabilities_json = json.dumps([str(x) for x in value])
 
     def to_dict(self) -> dict:
+        from backend.services.managed_pi import last_seen
+
+        last_contact = last_seen(self)
         last_sent = None
         if self.last_sent_content:
             last_sent = {
@@ -94,13 +97,16 @@ class Device(db.Model):
             "resolution": self.resolution,
             "online": bool(self.online),
             "managed": self.pi_link is not None,
-            "frame_pending": bool(self.pi_link and self.pi_link.frame_id),
+            "frame_pending": bool(self.pi_link and (self.pi_link.history_id or self.pi_link.refreshing_id)),
+            "delivery_status": self.pi_link.delivery_status if self.pi_link else None,
+            "maintenance": self.pi_link.maintenance if self.pi_link else None,
+            "maintenance_status": self.pi_link.command_status if self.pi_link else None,
             "node_id": self.node_id,
             "hostname": self.hostname,
             "node_version": self.node_version,
             "has_token": bool(self.api_token),
             "capabilities": self.capabilities,
-            "last_seen_at": self.last_seen_at.isoformat() if self.last_seen_at else None,
+            "last_seen_at": last_contact.isoformat() if last_contact else None,
             "auto_update_enabled": bool(self.auto_update_enabled),
             "auto_update_kind": self.auto_update_kind or "both",
             "auto_update_day": self.auto_update_day or "sun",

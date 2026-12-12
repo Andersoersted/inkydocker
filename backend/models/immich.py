@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, List, Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.extensions import db
@@ -65,6 +65,7 @@ class ImmichAsset(db.Model):
     __tablename__ = "immich_assets"
     __table_args__ = (
         UniqueConstraint("immich_asset_id", "album_id", name="uq_immich_asset_album"),
+        Index("ix_immich_assets_album_content", "album_id", "content_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

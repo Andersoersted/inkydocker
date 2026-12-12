@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Checksums cover the exact signed release bytes on every checkout.
+/backend/pi/* -text
+/backend/pi/*.sig binary

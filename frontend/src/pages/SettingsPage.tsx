@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { useImmichAlbums } from '../components/ImmichAlbums'
 import { Check, Globe, Images, RefreshCw, Sparkles, Tag } from 'lucide-react'
 import {
   api,
@@ -23,7 +24,9 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
   // Immich state
   const [immichApiKey, setImmichApiKey] = useState('')
   const [immichAlbums, setImmichAlbums] = useState<ImmichRemoteAlbum[]>([])
-  const [subscriptions, setSubscriptions] = useState<ImmichSubscription[]>([])
+  const albumQuery = useImmichAlbums()
+  const subscriptions = albumQuery.data ?? []
+  const subscriptionsById = new Map(subscriptions.map(album => [album.immich_album_id, album]))
   const [immichLoading, setImmichLoading] = useState(false)
   const [immichSyncingId, setImmichSyncingId] = useState<string | number | null>(null)
   const [immichSyncingAll, setImmichSyncingAll] = useState(false)
@@ -42,14 +45,8 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
   }
 
   async function loadImmichData(tryRemote = true) {
-    queryClient.invalidateQueries({ queryKey: ['immich-subscriptions'] })
+    if (settings) void queryClient.invalidateQueries({ queryKey: ['immich-subscriptions'] })
     queryClient.invalidateQueries({ queryKey: ['schedules'] })
-    try {
-      const subRes = await api.listImmichSubscriptions()
-      setSubscriptions(subRes.subscriptions)
-    } catch {
-      // ignore
-    }
     if (!tryRemote) return
     setImmichLoading(true)
     try {
@@ -178,9 +175,8 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
 
       const test = await api.testImmich()
       const albumRes = await api.listImmichAlbums()
-      const subRes = await api.listImmichSubscriptions()
       setImmichAlbums(albumRes.albums)
-      setSubscriptions(subRes.subscriptions)
+      void queryClient.invalidateQueries({ queryKey: ['immich-subscriptions'] })
       setImmichNotice({ type: 'success', text: test.message })
     } catch (err) {
       setImmichNotice({ type: 'error', text: (err as Error).message })
@@ -242,9 +238,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
       setImmichAlbums(prev => prev.map(album => album.subscription?.id === sub.id
         ? { ...album, subscription: { ...album.subscription, remove_deleted: checked } }
         : album))
-      setSubscriptions((prev) =>
-        prev.map((s) => (s.id === sub.id ? { ...s, remove_deleted: checked } : s)),
-      )
+      void queryClient.invalidateQueries({ queryKey: ['immich-subscriptions'] })
     } catch (err) {
       setImmichNotice({ type: 'error', text: (err as Error).message })
     }
@@ -408,8 +402,9 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
               Immich Albums ({immichAlbums.length})
             </div>
             <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
-              {immichAlbums.map((album) => {
-                const sub = album.subscription
+              {immichAlbums.map((remote) => {
+                const sub = albumQuery.data ? subscriptionsById.get(remote.id) ?? null : remote.subscription
+                const album = { ...remote, subscribed: !!sub?.enabled, subscription: sub }
                 const busy = immichSyncingId === album.id || (sub && immichSyncingId === sub.id)
                 return (
                   <div

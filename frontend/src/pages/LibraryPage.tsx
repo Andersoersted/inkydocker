@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   CloudSun,
   Crop,
@@ -14,10 +15,10 @@ import {
 import { api, type ContentItem, type Device, type LocalAlbum } from '../api/client'
 import { ImmichAlbums, useImmichAlbums } from '../components/ImmichAlbums'
 import { DisplayBar } from '../components/DisplayBar'
+import { ContentPager, useContentPage } from '../components/ContentPage'
 
 interface LibraryPageProps {
   devices: Device[]
-  items: ContentItem[]
   selectedDeviceId: number | null
   onSelectDevice: (id: number) => void
   onRotateAlbum: (album: LocalAlbum) => void
@@ -29,7 +30,6 @@ interface LibraryPageProps {
 
 export function LibraryPage({
   devices,
-  items,
   selectedDeviceId,
   onSelectDevice,
   onRotateAlbum,
@@ -44,21 +44,14 @@ export function LibraryPage({
   const albumQuery = useImmichAlbums()
   const albums = albumQuery.data ?? []
   const activeAlbum = albums.find(a => a.immich_album_id === album)
-  const members = new Set(activeAlbum?.content_ids)
+  const gridStart = useRef<HTMLDivElement>(null)
+  const client = useQueryClient()
   const [search, setSearch] = useState('')
   const [sendingId, setSendingId] = useState<number | null>(null)
   const [toast, setToast] = useState<string | null>(null)
 
-  const filtered = items.filter((item) => {
-    if (kindFilter !== 'all' && item.kind !== kindFilter) return false
-    if (album && !members.has(item.id)) return false
-    if (favOnly && !item.favorite) return false
-    if (search.trim()) {
-      const q = search.toLowerCase()
-      const hay = `${item.title} ${item.tags.join(' ')} ${item.description}`.toLowerCase()
-      if (!hay.includes(q)) return false
-    }
-    return true
+  const { items, pager, pending, error } = useContentPage({
+    kind: kindFilter, favorite: favOnly, album, search, perPage: 48,
   })
 
   function showToast(msg: string) {
@@ -76,8 +69,8 @@ export function LibraryPage({
     try {
       const delivery = await api.sendContent(item.id, targetId)
       const devName = devices.find((d) => d.id === targetId)?.friendly_name ?? 'display'
-      showToast(delivery.status === 'queued' ? `Queued for ${devName}. Waiting for the screen to refresh.` : `Sent "${item.title}" to ${devName}`)
-      onRefreshAll()
+      if (delivery.status !== 'queued') showToast(`Sent "${item.title}" to ${devName}`)
+      void client.invalidateQueries({ queryKey: ['devices'] })
     } catch (e) {
       showToast(`Error: ${(e as Error).message}`)
     } finally {
@@ -87,7 +80,7 @@ export function LibraryPage({
 
   async function handleToggleFavorite(item: ContentItem) {
     await api.updateContent(item.id, { favorite: !item.favorite })
-    onRefreshAll()
+    void client.invalidateQueries({ queryKey: ['content'] })
   }
 
   async function handleDelete(item: ContentItem) {
@@ -129,7 +122,7 @@ export function LibraryPage({
 
       {albumQuery.isError && <p role="alert" className="mb-3 text-sm text-amber-800">Could not load local albums.</p>}
       {albums.length > 0 && (
-        <ImmichAlbums albums={albums} items={items} selected={activeAlbum} onRotate={onRotateAlbum}
+        <ImmichAlbums albums={albums} selected={activeAlbum} onRotate={onRotateAlbum}
           onRefresh={onRefreshAll} onSelect={id => {
             setAlbum(id)
             setKindFilter('all')
@@ -142,7 +135,7 @@ export function LibraryPage({
       )}
 
       {/* Toolbar */}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+      <div ref={gridStart} className="mb-4 flex scroll-mt-4 flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {!album && (
             [
@@ -184,6 +177,7 @@ export function LibraryPage({
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-stone-400" />
             <input
               type="text"
+              aria-label="Search Library"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search titles or AI tags..."
@@ -202,11 +196,17 @@ export function LibraryPage({
       </div>
 
       {/* Grid */}
-      {album && filtered.length === 0 ? (
+      {pending ? (
+        <p role="status" className="py-12 text-center text-sm text-stone-500">Loading items…</p>
+      ) : error ? (
+        <p role="alert" className="py-12 text-center text-sm text-amber-800">
+          Could not load the Library. <button onClick={onRefreshAll} className="underline">Retry</button>
+        </p>
+      ) : album && !items.length ? (
         <div className="rounded-2xl border border-dashed border-stone-300 bg-white px-4 py-12 text-center text-sm text-stone-600">
-          {members.size ? 'No photos match these filters.' : 'Add photos to this album in Immich. They will appear here after sync.'}
+          {activeAlbum?.asset_count ? 'No photos match these filters.' : 'Add photos to this album in Immich. They will appear here after sync.'}
         </div>
-      ) : filtered.length === 0 ? (
+      ) : !items.length ? (
         <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-stone-300 bg-white py-16 text-center">
           <ImageIcon className="mb-3 h-10 w-10 text-stone-300" />
           <p className="text-sm font-medium text-stone-700">No items match your filter</p>
@@ -223,7 +223,8 @@ export function LibraryPage({
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {filtered.map((item) => (
+          {pager.last > 1 && <div className="col-span-full"><ContentPager pager={pager} /></div>}
+          {items.map((item) => (
             <div
               key={item.id}
               className="group overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xs transition hover:border-stone-300 hover:shadow-md"
@@ -316,6 +317,9 @@ export function LibraryPage({
               </div>
             </div>
           ))}
+          {pager.last > 1 && <div className="col-span-full">
+            <ContentPager pager={pager} onNavigate={() => gridStart.current?.scrollIntoView()} />
+          </div>}
         </div>
       )}
     </div>

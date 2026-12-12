@@ -1,12 +1,13 @@
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Globe, Image, Images, X } from 'lucide-react'
 import { api, type ContentItem, type Device, type LocalAlbum } from '../api/client'
 import { BlockTiming, initialTiming, timingPayload } from './BlockTiming'
 import { PhotoSource, type Source } from './PhotoSource'
+import { ContentPager, useContentPage } from './ContentPage'
 
 interface ScheduleModalProps {
   devices: Device[]
-  items: ContentItem[]
   preselectedItem?: ContentItem | null
   preselectedAlbum?: LocalAlbum
   preselectedDeviceId?: number | null
@@ -30,13 +31,14 @@ const types = [
 const field = 'mt-1 w-full min-w-0 rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-stone-900'
 
 export function ScheduleModal({
-  devices, items, preselectedItem, preselectedAlbum, preselectedDeviceId, onClose, onCreated,
+  devices, preselectedItem, preselectedAlbum, preselectedDeviceId, onClose, onCreated,
 }: ScheduleModalProps) {
   const [kind, setKind] = useState<typeof types[number][0]>(
     preselectedAlbum ? 'playlist' : preselectedItem && preselectedItem.kind !== 'photo' ? 'live' : 'photo',
   )
   const [deviceId, setDeviceId] = useState(preselectedDeviceId ?? devices[0]?.id ?? 0)
   const [contentId, setContentId] = useState(preselectedItem?.id)
+  const [search, setSearch] = useState('')
   const [name, setName] = useState('')
   const [recurrence, setRecurrence] = useState('daily')
   const [timing, setTiming] = useState(() => ({ ...initialTiming(defaultLocalDateTime()), limited: true }))
@@ -48,8 +50,18 @@ export function ScheduleModal({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const rotating = kind === 'playlist'
-  const choices = items.filter(item => kind === 'live' ? item.kind !== 'photo' : item.kind === 'photo')
-  const selected = choices.find(item => item.id === contentId) ?? choices[0]
+  const results = useContentPage({ kind, search, enabled: !rotating })
+  const selection = useQuery({
+    queryKey: ['content', 'item', contentId],
+    queryFn: () => api.getContent(contentId!).then(r => r.item),
+    enabled: !rotating && !!contentId,
+    retry: false,
+  })
+  // Keep an explicit selection independent of the current search/page.
+  // A deleted choice must never silently become another photo.
+  const selected = contentId ? (selection.isError ? undefined : selection.data) : results.items[0]
+  const choices = selected && !results.items.some(item => item.id === selected.id)
+    ? [selected, ...results.items] : results.items
   const picked = rotating && source.mode === 'picked'
   const album = rotating && source.mode === 'immich'
   const repeats = rotating || recurrence === 'interval'
@@ -66,7 +78,7 @@ export function ScheduleModal({
         ...timingPayload(timing),
         name: name.trim() || undefined,
         device_id: deviceId,
-        content_id: rotating ? null : selected.id,
+        content_id: rotating ? null : selected?.id,
         rule_type: rule,
         interval_minutes: repeats ? timing.minutes : null,
         immich_album_id: album ? source.album : null,
@@ -100,7 +112,10 @@ export function ScheduleModal({
           <div className="grid grid-cols-3 gap-2">
             {types.map(([key, label, Icon]) => (
               <button type="button" key={key} aria-pressed={kind === key}
-                onClick={() => { setKind(key); setError(''); setRecurrence('daily') }}
+                onClick={() => {
+                  if (kind !== key) { setContentId(undefined); setSearch('') }
+                  setKind(key); setError(''); setRecurrence('daily')
+                }}
                 className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border px-1 py-3 transition ${kind === key
                   ? 'border-stone-900 bg-stone-900 text-white' : 'border-stone-200 text-stone-700 hover:bg-stone-50'}`}>
                 <Icon className="h-4 w-4" />
@@ -121,15 +136,24 @@ export function ScheduleModal({
           </div>
           {!devices.length && <p>Add a display before creating a schedule.</p>}
           {rotating ? (
-            <PhotoSource photos={choices} source={source} onChange={setSource} />
-          ) : choices.length ? (
-            <label className="block">Content to display
-              <select required value={selected.id} onChange={e => setContentId(Number(e.target.value))} className={field}>
-                {choices.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
-              </select>
-            </label>
+            <PhotoSource source={source} onChange={setSource} />
           ) : (
-            <p className="rounded-xl bg-stone-50 p-3">Use Library → Add Content to add {kind === 'live' ? 'a webpage or widget' : 'a photo'} first.</p>
+            <div className="space-y-2">
+              <input aria-label="Find content" type="search" value={search}
+                onChange={e => setSearch(e.target.value)} placeholder="Search titles or tags" className={field} />
+              <label className="block">Content to display
+                <select required value={selected?.id ?? ''} onChange={e => setContentId(Number(e.target.value))} className={field}>
+                  {!selected && <option value="" disabled>Choose an item</option>}
+                  {choices.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+                </select>
+              </label>
+              {selection.isError && <p role="alert">Could not load the selected item. Choose another item or try again.</p>}
+              {results.error ? <p role="alert">Could not load content.</p> : results.pending
+                ? <p>Loading…</p> : !results.items.length && (
+                  <p>{search ? 'No matching items.' : 'Add content in the Library first.'}</p>
+                )}
+              <ContentPager pager={results.pager} />
+            </div>
           )}
           {kind === 'live' && (
             <label className="flex items-center gap-2">

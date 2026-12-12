@@ -15,7 +15,7 @@ from backend.extensions import db
 from backend.schema import initialize_database
 from backend.services import pi_setup
 from backend.services.ai_tagger import BackgroundTaggingQueue
-from backend.services.scheduler_service import scheduler_manager
+from backend.services.scheduler_service import start_scheduler
 
 try:
     import pillow_heif
@@ -44,7 +44,7 @@ def create_app(
             os.makedirs(folder, exist_ok=True)
 
     if pi_setup.ASSETS.is_dir():
-        pi_setup.installer_payload()
+        pi_setup.verify_release()
         app.logger.info("Pi setup ready for rpiinky %s and Pimoroni Inky %s",
                         pi_setup.PI_REVISION[:12], pi_setup.INKY_VERSION)
 
@@ -52,6 +52,7 @@ def create_app(
 
     app.register_blueprint(devices_bp)
     app.register_blueprint(pi_bp)
+    app.register_blueprint(pi_setup.release_bp)
     app.register_blueprint(content_bp)
     app.register_blueprint(schedules_bp)
     app.register_blueprint(settings_bp)
@@ -61,7 +62,7 @@ def create_app(
         initialize_database()
         app.extensions["tagging_queue"] = BackgroundTaggingQueue(app)
 
-    scheduler_manager.init_app(app)
+    start_scheduler(app)
 
     @app.route("/health", methods=["GET"])
     def health():

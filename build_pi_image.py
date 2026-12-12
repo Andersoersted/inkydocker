@@ -1,5 +1,6 @@
-"""Build the generic SD image. No mounts, root privileges or private settings needed."""
+"""Build an optional standalone ARM64 image pinned to a public HTTPS release origin."""
 
+import argparse
 import hashlib
 from pathlib import Path
 import struct
@@ -16,11 +17,13 @@ def checksum(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def build(base):
+def build(base, hub_url):
+    hub_url = pi.validate_hub(hub_url).rstrip("/")
+    if not hub_url.startswith("https://"):
+        raise ValueError("Provide the HTTPS base URL that will serve the pinned release")
+    pi.verify_release()
     if checksum(base) != BASE_SHA256:
         raise ValueError("Raspberry Pi OS Lite checksum mismatch")
-    if not pi.ASSETS.is_dir():
-        raise ValueError("Build the Pi setup bundle before building the image")
 
     with tempfile.TemporaryDirectory() as work:
         image = Path(work) / "pi.img"
@@ -32,8 +35,8 @@ def build(base):
             raise ValueError("Expected Raspberry Pi OS with a FAT32 boot partition")
         boot = f"{image}@@{struct.unpack_from('<I', mbr, 454)[0] * 512}"
         script = pi.boot_script("vendor-data", {
-            "INKY_HUB_URL": "", "INKY_PAIRING_TOKEN": "", "INKY_AUTO_ADOPT": "true",
-            "INKY_FRIENDLY_NAME": "", "INKY_DISABLE_UNATTENDED_UPDATES": "false",
+            "INKY_HUB_URL": hub_url, "INKY_PAIRING_TOKEN": "",
+            "INKY_DISABLE_UNATTENDED_UPDATES": "false",
         }, "", "", "DK").encode()
         # Leave Imager's user-data, network-config and the Linux partition intact.
         subprocess.run(["mcopy", "-i", boot, "-", "::vendor-data"], input=script, check=True)
@@ -48,4 +51,8 @@ def build(base):
 
 
 if __name__ == "__main__":
-    build(Path("base.img.xz"))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--hub-url", required=True, help="HTTPS origin serving the signed Pi bundle")
+    parser.add_argument("--base", type=Path, default=Path("base.img.xz"))
+    args = parser.parse_args()
+    build(args.base, args.hub_url)

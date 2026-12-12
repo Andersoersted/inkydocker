@@ -1,6 +1,7 @@
 """Regression checks for the SD image, download filenames and first-boot installer."""
 
-import base64
+import shutil
+import pytest
 import hashlib
 import subprocess
 
@@ -8,7 +9,7 @@ from backend.services import pi_setup as pi
 
 
 def test_setup_command_and_cloud_init_download(client, tmp_path, monkeypatch):
-    # Local non-Docker installs use a digest-checked fallback from the same commit.
+    # Installer and release come from the same origin and have a fixed digest.
     monkeypatch.setattr(pi, "ASSETS", tmp_path / "missing")
     info = client.get("/api/v1/devices/setup-info")
     assert info.cache_control.no_store
@@ -20,7 +21,7 @@ def test_setup_command_and_cloud_init_download(client, tmp_path, monkeypatch):
     subprocess.run(["bash", "-n"], input=cmd, text=True, check=True)
 
     result = client.post("/api/v1/devices/setup-bundle", json={
-        "format": "cloud-init", "friendly_name": "Family's $(false) frame",
+        "format": "cloud-init", "hub_url": "https://hub.local", "friendly_name": "Family's $(false) frame",
         "wifi_ssid": "Home Wi-Fi", "wifi_password": "x'y$z",
     })
     assert result.cache_control.no_store
@@ -66,18 +67,28 @@ def test_only_current_image_can_be_downloaded_and_resumed(client, tmp_path, monk
     assert client.get("/api/v1/devices/setup-image/install.sh").status_code == 404
 
 
-def test_packaged_setup_contains_checked_installer_and_bundle(client, tmp_path, monkeypatch):
-    monkeypatch.setattr(pi, "ASSETS", tmp_path)
-    installer = f"RPIINKY_REVISION={pi.PI_REVISION}\nINKY_VERSION={pi.INKY_VERSION}\n".encode()
-    monkeypatch.setattr(pi, "INSTALLER_SHA256", hashlib.sha256(installer).hexdigest())
-    (tmp_path / "install.sh").write_bytes(installer)
-    bundle = f"# v2 git bundle\n{pi.PI_REVISION} refs/heads/main\n".encode() + b"\0fixture"
-    (tmp_path / "rpiinky.bundle").write_bytes(bundle)
-    for fmt in ("firstrun", "cloud-init"):
-        result = client.post("/api/v1/devices/setup-bundle", json={"format": fmt})
-        script = result.get_data(as_text=True)
-        assert base64.encodebytes(bundle).decode() in script
-        assert hashlib.sha256(bundle).hexdigest() in script
-        assert installer.decode() in script
-        assert "curl " not in script
+def test_only_verified_artifacts_are_served(client, tmp_path, monkeypatch):
+    pi.verify_release()
+    assert {"rpiinky-arm64.tar.gz", "rpiinky-armhf.tar.gz"} <= pi.FILES.keys()
+    for name, expected in pi.FILES.items():
+        response = client.get("/device/v1/release/" + name)
+        assert response.status_code == 200 and response.get_etag()[0] == expected
+        assert hashlib.sha256(response.data).hexdigest() == expected
+        assert client.get("/device/v1/release/" + name, headers={"Range":"bytes=0-3"}).data == response.data[:4]
+    assert client.get("/device/v1/release/private.key").status_code == 404
+    shutil.copytree(pi.ASSETS, tmp_path / "bad")
+    monkeypatch.setattr(pi, "ASSETS", tmp_path / "bad")
+    (pi.ASSETS / "rpiinky-armhf.tar.gz").write_bytes(b"corrupt")
+    with pytest.raises(RuntimeError, match="Incorrect packaged release"):
+        pi.verify_release()
+
+
+def test_manual_and_ssh_render_same_release():
+    args = {"INKY_HUB_URL":"https://demo.local/prefix", "INKY_PAIRING_TOKEN":"pair_" + "Z" * 43,
+            "INKY_DISABLE_UNATTENDED_UPDATES":"false"}
+    for script in [pi.install_command(args["INKY_HUB_URL"], args["INKY_PAIRING_TOKEN"]),
+                   pi.boot_script("firstrun.sh", args, "", "", "DK")]:
+        assert "https://demo.local/prefix/device/v1/release/install.sh" in script
+        assert pi.INSTALLER_SHA256 in script
+        assert "main/install.sh" not in script
         subprocess.run(["bash", "-n"], input=script, text=True, check=True)

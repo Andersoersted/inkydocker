@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Calendar, Image as ImageIcon, Monitor, Settings } from 'lucide-react'
 import { api, type ContentItem, type LocalAlbum } from './api/client'
+import { useDashboardEvents } from './api/events'
 import { AddContentModal } from './components/AddContentModal'
 import { CropStudioModal } from './components/CropStudioModal'
 import { ScheduleModal } from './components/ScheduleModal'
@@ -14,6 +15,7 @@ type Page = 'library' | 'schedule' | 'displays' | 'settings'
 
 export default function App() {
   const queryClient = useQueryClient()
+  const live = useDashboardEvents()
   const [page, setPage] = useState<Page>('library')
   const [selectedDeviceId, setSelectedDeviceId] = useState<number | null>(null)
 
@@ -24,21 +26,12 @@ export default function App() {
   const devicesQuery = useQuery({
     queryKey: ['devices'],
     queryFn: () => api.listDevices().then((r) => r.devices),
-    refetchInterval: 30_000,
   })
-  const contentQuery = useQuery({
-    queryKey: ['content'],
-    queryFn: async () => {
-      const first = await api.listContent({ page: 1 })
-      const photos = new Map(first.items.map(item => [item.id, item]))
-      for (let page = 2; page <= Math.ceil(first.total / 100); page++) {
-        const response = await api.listContent({ page })
-        response.items.forEach(item => photos.set(item.id, item))
-      }
-      return [...photos.values()]
-    },
-    refetchInterval: page === 'library' ? 60_000 : false,
-    enabled: page === 'library' || scheduleTarget !== undefined,
+  const cropQuery = useQuery({
+    queryKey: ['content', 'item', cropItem?.id],
+    queryFn: () => api.getContent(cropItem!.id).then(r => r.item),
+    enabled: !!cropItem,
+    retry: false,
   })
   const { data: aiStatus } = useQuery({
     queryKey: ['ai-status'],
@@ -46,33 +39,27 @@ export default function App() {
     enabled: page === 'settings' || page === 'library',
     refetchInterval: ({ state: { data } }) => {
       if (!data?.ai_available || !data.worker_enabled) return false
-      if (data.model_state === 'error') return 15000
       return data.queued || data.active_content_id ||
         ['queued', 'checking', 'downloading', 'loading'].includes(data.model_state)
-        ? 1500 : 15000
+        ? 1500 : false
     },
   })
   // Background tags can arrive well after the upload response.
   useEffect(() => {
-    if (aiStatus?.processed) queryClient.invalidateQueries({ queryKey: ['content'] })
-  }, [aiStatus?.processed, queryClient])
+    if (!live && aiStatus?.processed) queryClient.invalidateQueries({ queryKey: ['content'] })
+  }, [live, aiStatus?.processed, queryClient])
   const schedulesQuery = useQuery({
     queryKey: ['schedules'],
     queryFn: () => api.listSchedules().then((r) => r.schedules),
-    refetchInterval: page === 'schedule' ? 30_000 : false,
+    enabled: page === 'schedule',
   })
 
   const devices = devicesQuery.data ?? []
-  const items = contentQuery.data ?? []
   const schedules = schedulesQuery.data ?? []
-  const activeDeviceId = selectedDeviceId ?? devices[0]?.id ?? null
+  const activeDeviceId = devices.some(d => d.id === selectedDeviceId) ? selectedDeviceId : devices[0]?.id ?? null
 
-  function invalidateAll() {
-    queryClient.invalidateQueries({ queryKey: ['immich-subscriptions'] })
-    queryClient.invalidateQueries({ queryKey: ['ai-status'] })
-    queryClient.invalidateQueries({ queryKey: ['devices'] })
-    queryClient.invalidateQueries({ queryKey: ['content'] })
-    queryClient.invalidateQueries({ queryKey: ['schedules'] })
+  function invalidate(...topics: string[]) {
+    for (const topic of topics) void queryClient.invalidateQueries({ queryKey: [topic] })
   }
 
   return (
@@ -122,25 +109,24 @@ export default function App() {
         {page === 'library' && (
           <LibraryPage
             devices={devices}
-            items={items}
             selectedDeviceId={activeDeviceId}
             onSelectDevice={setSelectedDeviceId}
             onOpenAdd={() => setShowAddModal(true)}
             onOpenCrop={(item) => setCropItem(item)}
             onRotateAlbum={setScheduleTarget}
             onGoToDisplays={() => setPage('displays')}
-            onRefreshAll={invalidateAll}
+            onRefreshAll={() => invalidate('immich-subscriptions', 'content', 'ai-status')}
           />
         )}
         {page === 'schedule' && (
           <SchedulePage
             schedules={schedules}
             onOpenNew={() => setScheduleTarget(null)}
-            onChanged={invalidateAll}
+            onChanged={() => invalidate('schedules', 'devices')}
           />
         )}
         {page === 'displays' && (
-          <DisplaysPage devices={devices} onChanged={invalidateAll} />
+          <DisplaysPage devices={devices} onChanged={() => invalidate('devices')} />
         )}
         {page === 'settings' && <SettingsPage aiStatus={aiStatus} />}
       </main>
@@ -149,17 +135,17 @@ export default function App() {
       {showAddModal && (
         <AddContentModal
           onClose={() => setShowAddModal(false)}
-          onCreated={invalidateAll}
+          onCreated={() => invalidate('content', 'ai-status')}
         />
       )}
 
       {cropItem && (
         <CropStudioModal
-          item={items.find((item) => item.id === cropItem.id) ?? cropItem}
+          item={cropQuery.data ?? cropItem}
           devices={devices}
           initialDeviceId={activeDeviceId}
           onClose={() => setCropItem(null)}
-          onUpdated={invalidateAll}
+          onUpdated={() => invalidate('content', 'devices', 'ai-status')}
           onSchedule={(item, deviceId) => {
             setSelectedDeviceId(deviceId)
             setScheduleTarget(item)
@@ -170,13 +156,12 @@ export default function App() {
       {scheduleTarget !== undefined && (
         <ScheduleModal
           devices={devices}
-          items={items}
           preselectedItem={scheduleTarget && 'kind' in scheduleTarget ? scheduleTarget : null}
           preselectedAlbum={scheduleTarget && 'immich_album_id' in scheduleTarget ? scheduleTarget : undefined}
           preselectedDeviceId={activeDeviceId}
           onClose={() => setScheduleTarget(undefined)}
           onCreated={() => {
-            invalidateAll()
+            invalidate('schedules')
             if (scheduleTarget && 'immich_album_id' in scheduleTarget) setPage('schedule')
           }}
         />

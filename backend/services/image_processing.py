@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+from collections import OrderedDict
 from io import BytesIO
+from threading import Lock
 from typing import Any
 
 from PIL import Image, ImageColor, ImageOps
@@ -135,13 +137,17 @@ def prepare_image_for_device(
 
 def create_thumbnail(source_path: str, dest_path: str, max_size: int = 400) -> str:
     """Generate a WebP thumbnail from source_path."""
-    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
     with Image.open(source_path) as raw_img:
-        img = auto_orient_image(raw_img)
-        img.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
-        if img.mode not in ("RGB", "RGBA"):
-            img = img.convert("RGB")
-        img.save(dest_path, format="WEBP", quality=82)
+        return save_thumbnail(auto_orient_image(raw_img), dest_path, max_size)
+
+
+def save_thumbnail(img: Image.Image, dest_path: str, max_size: int = 400) -> str:
+    """Consume an upright decoded image after saving its original and dimensions."""
+    os.makedirs(os.path.dirname(dest_path) or ".", exist_ok=True)
+    img.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
+    if img.mode not in ("RGB", "RGBA"):
+        img = img.convert("RGB")
+    img.save(dest_path, format="WEBP", quality=82)
     return dest_path
 
 
@@ -151,3 +157,43 @@ def image_to_jpeg_bytes(img: Image.Image, quality: int = 94) -> bytes:
         img = img.convert("RGB")
     img.save(buf, format="JPEG", quality=quality)
     return buf.getvalue()
+
+
+_RENDER_VERSION = 1
+_CACHE_BYTES = 32 * 1024 * 1024
+_RENDERS: OrderedDict[tuple, bytes] = OrderedDict()
+_RENDER_LOCK = Lock()
+
+
+def _source_version(path: str) -> tuple:
+    stat = os.stat(path)
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def prepare_jpeg_for_device(
+    image_path: str, *, resolution: str, orientation: str,
+    crop_info: dict | None, rotate_for_hardware: bool, quality: int,
+) -> bytes:
+    """Keep only final JPEG bytes. Never serialize concurrent renders behind the cache lock."""
+    version = _source_version(image_path)
+    crop = crop_info or {}
+    key = (
+        _RENDER_VERSION, image_path, version, resolution, orientation, rotate_for_hardware, quality,
+        *(crop.get(k) for k in ("x", "y", "width", "height", "fit_mode", "background_color")),
+    )
+    with _RENDER_LOCK:
+        if key in _RENDERS:
+            _RENDERS.move_to_end(key)
+            return _RENDERS[key]
+
+    image = prepare_image_for_device(image_path, resolution, orientation, crop_info, rotate_for_hardware)
+    jpeg = image_to_jpeg_bytes(image, quality=quality)
+    if _source_version(image_path) != version:
+        raise ValueError("The source image changed while rendering. Please try again.")
+    if len(jpeg) <= _CACHE_BYTES:
+        with _RENDER_LOCK:
+            _RENDERS[key] = jpeg
+            _RENDERS.move_to_end(key)
+            while len(_RENDERS) > 64 or sum(map(len, _RENDERS.values())) > _CACHE_BYTES:
+                _RENDERS.popitem(last=False)
+    return jpeg

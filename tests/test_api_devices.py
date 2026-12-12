@@ -57,17 +57,20 @@ def test_device_crud_and_probe(client, monkeypatch):
     assert client.get("/api/v1/devices").get_json()["devices"] == []
 
 
-def test_setup_info_announce_and_adopt(client, monkeypatch):
+def test_setup_info_announce_and_adopt(client, app, monkeypatch):
     discovery_registry.clear()
 
-    # Setup info returns pairing token and install command
+    # Standalone installation details never create a managed invitation.
     setup = client.get("/api/v1/devices/setup-info")
     assert setup.status_code == 200
     setup_data = setup.get_json()
-    token = setup_data["pairing_token"]
-    assert token
+    assert "pairing_token" not in setup_data
     assert "INKY_HUB_URL=" in setup_data["env_snippet"]
-    assert token in setup_data["install_command"]
+    assert "INKY_PAIRING_TOKEN" not in setup_data["install_command"]
+    from backend.models import PiLink
+    with app.app_context():
+        assert PiLink.query.count() == 0
+    token = client.post("/api/v1/devices/setup-info/rotate-token").json["pairing_token"]
 
     # 1) Announce without auto_adopt -> lands in pending discovered list
     ann = client.post(
@@ -249,6 +252,7 @@ def test_setup_bundle_downloads(client):
         "/api/v1/devices/setup-bundle",
         json={
             "format": "env",
+            "hub_url": "https://hub.local",
             "friendly_name": "Hallway Frame",
             "disable_unattended_updates": True,
         },
@@ -266,6 +270,7 @@ def test_setup_bundle_downloads(client):
         "/api/v1/devices/setup-bundle",
         json={
             "format": "firstrun",
+            "hub_url": "https://hub.local",
             "friendly_name": "Kitchen",
             "wifi_ssid": "My Home Wi-Fi",
             "wifi_password": "p@ss'word$123",
@@ -280,6 +285,14 @@ def test_setup_bundle_downloads(client):
     assert 'INKY_DEFER_REBOOT=1 bash "$work/install.sh"' in script
     assert "nmcli dev wifi connect 'My Home Wi-Fi'" in script
     assert "apt-daily-upgrade.timer" in script
+    assert env_resp.headers["X-Inky-Setup"] != sh_resp.headers["X-Inky-Setup"]
+    token = next(line.split("=", 1)[1] for line in text.splitlines() if line.startswith("INKY_PAIRING_TOKEN="))
+    assert token.startswith("pair_") and token not in script
+    from tests.test_managed_pi import INFO, rpc
+    import hashlib
+    key_digest = hashlib.sha256(("dev_" + "a" * 43).encode()).hexdigest()
+    assert rpc(client, token, "pair", phase="ready", device_hash=key_digest, **INFO).status_code == 200
+    assert rpc(client, token, "pair", phase="ready", device_hash=key_digest, **INFO).status_code == 401
 
 
 def test_scheduled_node_updates(client, app, monkeypatch):

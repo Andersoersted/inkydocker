@@ -12,7 +12,7 @@ from sqlalchemy import func
 from werkzeug.utils import secure_filename
 
 from backend.extensions import db
-from backend.models import AppSettings, ContentItem, CropConfig, Device
+from backend.models import AppSettings, ContentItem, CropConfig, Device, ImmichAlbum, ImmichAsset
 from backend.services.ai_tagger import ModelNotReady, tagging_queue
 from backend.services.device_client import DeviceCommunicationError
 from backend.services.display_pipeline import (
@@ -26,6 +26,7 @@ from backend.services.image_processing import (
     allowed_upload,
     auto_orient_image,
     create_thumbnail,
+    save_thumbnail,
 )
 from backend.services.path_helpers import safe_file_path, thumb_path_for
 from backend.services.providers import WIDGET_TYPES, capture_webpage_screenshot, render_widget
@@ -41,6 +42,7 @@ def _thumb_path_for(filename: str) -> str:
 @content_bp.route("/api/v1/content", methods=["GET"])
 def list_content():
     kind = (request.args.get("kind") or "").strip().lower()
+    album = (request.args.get("album") or "").strip()
     q = (request.args.get("q") or "").strip()
     favorite_only = (request.args.get("favorite") or "").lower() == "true"
 
@@ -53,15 +55,25 @@ def list_content():
     stmt = db.select(ContentItem)
     if kind in ("photo", "webpage", "widget"):
         stmt = stmt.filter_by(kind=kind)
+    elif kind == "live":
+        stmt = stmt.where(ContentItem.kind.in_(("webpage", "widget")))
+    if album:
+        # Membership is independent of the display name and local tags.
+        membership = db.select(ImmichAsset.content_id).join(ImmichAlbum).where(
+            ImmichAlbum.immich_album_id == album, ImmichAlbum.enabled.is_(True)
+        )
+        stmt = stmt.where(ContentItem.id.in_(membership))
     if favorite_only:
         stmt = stmt.filter_by(favorite=True)
     if q:
-        pattern = f"%{q}%"
-        stmt = stmt.where(
-            (ContentItem.title.ilike(pattern))
-            | (ContentItem.tags.ilike(pattern))
-            | (ContentItem.description.ilike(pattern))
+        text = (
+            ContentItem.title + " " + func.replace(func.coalesce(ContentItem.tags, ""), ", ", " ")
+            + " " + func.coalesce(ContentItem.description, "")
         )
+        if db.engine.dialect.name == "sqlite":
+            stmt = stmt.where(func.instr(func.inky_casefold(text), q.casefold()) > 0)
+        else:
+            stmt = stmt.where(text.icontains(q, autoescape=True))
 
     total = db.session.scalar(db.select(func.count()).select_from(stmt.subquery())) or 0
     items = db.session.scalars(
@@ -124,7 +136,7 @@ def upload_photos():
                     file.stream.seek(0)
                     file.save(filepath)
 
-            create_thumbnail(filepath, _thumb_path_for(filename))
+                save_thumbnail(oriented, _thumb_path_for(filename))
             item = ContentItem(
                 kind="photo",
                 title=base.replace("_", " ").replace("-", " ").strip() or filename,

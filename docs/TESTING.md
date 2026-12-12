@@ -1,0 +1,64 @@
+# Inky release checks
+
+The software is ready for a first physical test. The Pi release ID is `ec552aad07154ca3222bd4f5014bb2b26d3237d475510c609e6d5f0cb5e47e5d`. Both Linux hub images contain both signed agent packages. The installer uses the Pi OS userspace to select a package.
+
+| Target | Build | Checked here |
+| --- | --- | --- |
+| Original Zero / Zero W, 32-bit Pi OS | armhf, ARMv6 with VFP | ARM1176 emulation, Bookworm and Trixie Python environments, 26 simulated display variants on each |
+| Zero 2 W or newer, 32-bit Pi OS | same armhf package | ARMv6 baseline exercised. No physical 32-bit board tested |
+| Zero 2 W or newer, 64-bit Pi OS | arm64 | ARM64 Linux, verified worker imports on Trixie, live SSH and manual installers |
+| Docker on Apple Silicon or ARM server | linux/arm64 | Built, exported, loaded and run in an ARM64 Linux VM |
+| Docker on Intel or AMD server | linux/amd64 | Built, exported, loaded and run with x86-64 emulation |
+
+## Try a display on this Mac
+
+1. Open [the local dashboard](http://127.0.0.1:18501). The temporary Compose project starts with an empty library. Automatic tagging on upload is off for this test so a first photo won't trigger a large model download.
+2. On trusted, isolated Wi-Fi, open `dist/Connect Pi.command` in Finder. This optional launcher opens a temporary HTTP port on the Mac's private address for device traffic only. Leave its Terminal window open during testing. The dashboard stays on loopback. Photos and device credentials travel in cleartext on this test link. Use HTTPS for a permanent installation.
+3. With the Pi powered off, attach the panel. In Raspberry Pi Imager choose OS Lite Bookworm or Trixie. When uncertain which Zero you have, **32-bit** covers both Zero generations. Set Wi-Fi, username, password and SSH. Write the card, boot and wait for the network.
+4. Choose **Displays → Add Display → Hub address and manual SSH option**. Paste the address printed by the launcher into **Hub address reachable from the Pi**. Use **Get setup command** and run it once over SSH on the Pi. Keep the command private. Guided SSH is also available if Docker can reach the Pi by private IPv4. See [Pi setup](PI_SETUP.md).
+5. After the automatic restart, check the panel name and resolution. Select **Manage display → Show Info Card**, then send a landscape photo from the Library and try a portrait crop. Confirm that the physical image matches the crop, orientation and expected palette. Check **Send History** and compare the confirmed preview. A driver return cannot establish real colour accuracy.
+6. Schedule the same image twice. The second scheduled delivery should say **Unchanged** and the panel should stay still. A deliberate manual repeat should refresh. Close the bridge with Control-C, queue two photos, then reopen it. The newest should appear when the Pi reconnects. Keep the same hub address on subsequent tests.
+
+To stop the whole local test VM, close the bridge, then run `LIMA_HOME=/tmp/inky-dev/vm /tmp/inky-dev/lima/bin/limactl stop inky` when you have finished testing. The temporary VM and bridge are local testing conveniences. If the VM stops or its temporary files disappear, the Docker archives below remain usable. Use a fresh pairing for a different hub. The bridge does not enable remote update or reboot.
+
+## Load a saved image on another Docker host
+
+Use a fresh directory. Pick **amd64** for an Intel or AMD Docker server and **arm64** for an ARM Docker server. The examples use amd64. Use the same architecture for the file and tag. Copy both archives and the checksum file to the host. Export a strong `INKY_DASHBOARD_PASSWORD` in your shell before running these commands. A missing password prevents startup.
+
+```sh
+shasum -a 256 -c SHA256SUMS
+docker load -i inkydocker-amd64.tar.gz
+docker run -d --name inky-test --restart unless-stopped \
+  -p 127.0.0.1:5001:5001 \
+  -v inky-test-data:/app/data -v inky-test-images:/app/images \
+  -e SECRET_KEY="$(openssl rand -hex 32)" \
+  -e INKY_DASHBOARD_USER=owner -e INKY_DASHBOARD_PASSWORD \
+  -e AUTO_TAG_ON_UPLOAD=false inkydocker:rust-amd64
+```
+
+Use an HTTPS reverse proxy on the same host to reach port 5001, with the [device paths and streaming settings](NODE_PROTOCOL.md). For Docker Compose builds from the checkout, follow the [README](../README.md). The release signing key stays on the build machine. The Pi and Docker host only need the bundled public files.
+
+## Software evidence from 12 December 2026
+
+- 98 hub Python tests, 52 Pi Python tests, 2 installer tests and 10 Rust tests passed. Rust formatting and strict Clippy passed. Both production UI builds and the container health checks passed.
+- The browser fixture used the packaged UI, real gateway and agent, and a simulated worker. It checked a 5,000-photo library, bounded initial load, paging, reconnect, filtering, off-page crop and rotation, confirmed preview, repeated frames and failed refresh on desktop and mobile layouts.
+- Guided SSH exercised host identity verification, password authentication, sudo and the actual signed package over an isolated Docker network. Manual installation used the generated command under an unprivileged user. Both installed the locked wheels and ran the agent as the service user. Raspberry Pi configuration, systemd, reboot and the physical panel were simulated.
+- The table shows p95 milliseconds from the hub queue timestamp to recorded confirmation over HTTPS and WSS through an isolated reverse proxy. Each cell represents 100 sends. The ARM64 agent ran on Linux and the armhf agent used QEMU ARM1176 with Raspberry Pi OS libraries. Both used a simulated 800 × 480 worker with no panel delay. The idle worker did not time out during the burst.
+
+| Worker mode | ARM64 | ARMv6 emulation |
+| --- | ---: | ---: |
+| Warm | 14.8 | 14.5 |
+| Idle timeout | 13.5 | 15.1 |
+| On demand | 63.3 | 71.1 |
+
+One local mobile browser trace included a deliberate one-second simulated refresh. The hub logged a 4 ms render and 1,050 ms from queue to confirmation. The browser test observed **Displayed** 427 ms after confirmation. This is one same-host sample and includes the browser test polling delay.
+
+Each run checked an extra scheduled repeat with no refresh and a failed display operation that preserved the previous preview. Another 100 sends passed against the emulated amd64 hub. These measurements exclude real Wi-Fi, physical panel time and browser rendering. Keep the warm default until the hardware comparison.
+
+A 130-second idle check with an installed simulated display showed no change in SQLite or its write-ahead log. A Docker restart reconnected without a duplicate refresh. Separate tests cover a lost confirmation, gateway restart during refresh, interrupted activation, bad signatures and rollback. Machine-readable evidence and screenshots are in the local `dist/qa` directory.
+
+## Checks still requiring equipment or time
+
+- Verify clean cold boot and systemd service operation on the board, real GPIO and SPI, panel detection, refresh, colours, a network outage and a failed-update recovery. Run the normal HTTPS proxy and signed maintenance on the target network.
+- Compare matched 24-hour runs with an external meter using the same board, panel, wireless network, supply and 12 distinct photos plus scheduled repeats. Record Wh/day and repeat before estimating savings.
+- Run the mixed 48-hour soak with hub restart, sync and network loss. Measure physical refresh time, queue delay and visible browser confirmation separately. A short simulation cannot verify battery life or long-term stability.

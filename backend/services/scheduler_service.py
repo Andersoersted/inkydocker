@@ -1,11 +1,11 @@
-"""In-process APScheduler service for scheduled sends, playlists, and device health polling."""
+"""Wake each queue at its next deadline or when committed changes move it."""
 
 from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
 
-from apscheduler.schedulers.background import BackgroundScheduler
+from threading import Event, Thread
 
 from backend.extensions import db
 from backend.models import ContentItem, Device, ImmichAlbum, ImmichAsset, ScheduleRule, SendHistory
@@ -16,7 +16,7 @@ from backend.services.device_client import (
     trigger_node_action,
 )
 from backend.services.display_pipeline import send_content_to_device
-from backend.services.immich_sync import sync_due_immich_albums
+from backend.services.immich_sync import get_immich_settings, sync_due_immich_albums
 from backend.services.time_blocks import in_same_window, next_in_block
 from backend.services.time_helpers import compute_next_run, get_timezone, now_local, parse_iso_datetime
 
@@ -47,6 +47,10 @@ def _pick_next_playlist_item(rule: ScheduleRule) -> ContentItem | None:
             ImmichAlbum.tag_name == tag, ImmichAlbum.enabled.is_(True)
         )
 
+    if rule.playlist_content_ids is None and not tag:
+        if rule.last_playlist_content_id is not None:
+            stmt = stmt.order_by(ContentItem.id <= rule.last_playlist_content_id)
+        return db.session.scalar(stmt.order_by(ContentItem.id).limit(1))
     items = list(db.session.scalars(stmt.order_by(ContentItem.id.asc())).unique())
     if rule.playlist_content_ids is not None:
         by_id = {item.id: item for item in items}
@@ -100,12 +104,12 @@ def _wait_for_album(rule: ScheduleRule, device: Device, now: datetime) -> dict:
     message = "Waiting for photos in the subscribed album" if album else "Album subscription inactive"
     if album and album.last_sync_status == "success" and album.asset_count == 0:
         last = db.session.scalar(db.select(SendHistory).filter_by(
-            device_id=device.id, status="success"
-        ).order_by(SendHistory.id.desc()).limit(1))
+            device_id=device.id
+        ).where(SendHistory.status.in_(("success", "unchanged"))).order_by(SendHistory.id.desc()).limit(1))
         if (last and last.immich_album_id == album.immich_album_id
-                and not (device.pi_link and device.pi_link.frame_id)):
+                and not managed_pi.busy(device)):
             if device.pi_link:
-                managed_pi.action(device, "clear")
+                managed_pi.action(device, "clear", only_album=rule.immich_album_id)
             else:
                 trigger_node_action(device.address, action="clear", api_token=device.api_token)
                 device.last_sent_content_id = None
@@ -124,6 +128,7 @@ def execute_schedule_rule(rule: ScheduleRule) -> dict:
     device = db.session.get(Device, rule.device_id)
     if not device:
         rule.last_status = "error"
+        rule.last_run_at = now_local().isoformat()
         rule.last_message = "Target device not found"
         db.session.commit()
         return {"status": "error", "message": rule.last_message}
@@ -140,6 +145,7 @@ def execute_schedule_rule(rule: ScheduleRule) -> dict:
         item = db.session.get(ContentItem, rule.content_id) if rule.content_id else None
         if not item:
             rule.last_status = "error"
+            rule.last_run_at = now_local().isoformat()
             rule.last_message = "Scheduled content item not found"
             db.session.commit()
             return {"status": "error", "message": rule.last_message}
@@ -149,6 +155,8 @@ def execute_schedule_rule(rule: ScheduleRule) -> dict:
         if not item:
             return _wait_for_album(rule, device, now)
         source = {"immich_album_id": rule.immich_album_id} if rule.immich_album_id else {}
+        if device.pi_link:
+            source["force"] = False
         send_content_to_device(item, device, refresh_if_dynamic=rule.refresh_before_send, **source)
         rule.last_run_at = now.isoformat()
         rule.last_status = "success"
@@ -159,6 +167,13 @@ def execute_schedule_rule(rule: ScheduleRule) -> dict:
         _advance_rule(rule, now)
         db.session.commit()
         return {"status": "success", "message": rule.last_message}
+    except managed_pi.ManualOverride:
+        rule.last_run_at = now.isoformat()
+        rule.last_status = "waiting"
+        rule.last_message = "Skipped this turn because a manual send arrived during rendering."
+        _advance_rule(rule, now)
+        db.session.commit()
+        return {"status": "waiting", "message": rule.last_message}
     except Exception as exc:
         rule.last_run_at = now.isoformat()
         rule.last_status = "error"
@@ -180,6 +195,10 @@ def run_due_schedules(app) -> int:
                 continue
             if due_dt > now:
                 continue
+            if rule.last_status == "error" and rule.last_run_at:
+                # Another rule can wake the scheduler during this rule's backoff.
+                if now < parse_iso_datetime(rule.last_run_at) + timedelta(seconds=30):
+                    continue
             if rule.time_block and not in_same_window(rule.time_block, due_dt, now):
                 # A restart or resume must not replay a block that already closed.
                 due_dt = next_in_block(
@@ -237,6 +256,8 @@ def run_due_node_updates(app) -> int:
                     continue
 
             if device.pi_link:
+                if not (device.pi_link.details or {}).get("https"):
+                    continue
                 if not device.pi_link.maintenance and (now.hour * 60 + now.minute - sched_h * 60 - sched_m) < 15:
                     managed_pi.schedule_update(device)
                     db.session.commit()
@@ -277,9 +298,9 @@ def poll_devices_online(app) -> int:
     """Update online status for all registered devices."""
     changes = 0
     with app.app_context():
-        devices = db.session.scalars(db.select(Device)).all()
+        devices = db.session.scalars(db.select(Device).where(~Device.pi_link.has())).all()
         for device in devices:
-            online = managed_pi.connected(device) if device.pi_link else check_device_online(
+            online = check_device_online(
                 device.address, timeout=4.0, api_token=device.api_token
             )
             if device.online != online:
@@ -290,53 +311,114 @@ def poll_devices_online(app) -> int:
     return changes
 
 
-class SchedulerManager:
-    def __init__(self) -> None:
-        self.scheduler: BackgroundScheduler | None = None
-
-    def init_app(self, app) -> None:
-        if not app.config.get("START_SCHEDULER", True):
-            return
-        if self.scheduler and self.scheduler.running:
-            return
-        self.scheduler = BackgroundScheduler(
-            timezone=get_timezone(),
-            job_defaults={"coalesce": True, "max_instances": 1, "misfire_grace_time": 300},
-        )
-        self.scheduler.add_job(
-            run_due_schedules,
-            "interval",
-            seconds=30,
-            args=[app],
-            id="run_due_schedules",
-            replace_existing=True,
-        )
-        self.scheduler.add_job(
-            poll_devices_online,
-            "interval",
-            seconds=60,
-            args=[app],
-            id="poll_devices_online",
-            replace_existing=True,
-        )
-        self.scheduler.add_job(
-            run_due_node_updates,
-            "interval",
-            seconds=60,
-            args=[app],
-            id="run_due_node_updates",
-            replace_existing=True,
-        )
-        self.scheduler.add_job(
-            sync_due_immich_albums,
-            "interval",
-            minutes=1,
-            args=[app],
-            id="sync_due_immich_albums",
-            replace_existing=True,
-        )
-        self.scheduler.start()
-        logger.info("In-process scheduler started")
+def _next_schedule(now):
+    rows = db.session.execute(db.select(ScheduleRule.next_run_at, ScheduleRule.last_status,
+                                       ScheduleRule.last_run_at).where(ScheduleRule.enabled.is_(True)))
+    for due, state, last in rows:
+        try:
+            when = parse_iso_datetime(due)
+            if state == "error" and last:
+                when = max(when, parse_iso_datetime(last) + timedelta(seconds=30))
+            yield when.timestamp() - now.timestamp()
+        except ValueError:
+            continue
 
 
-scheduler_manager = SchedulerManager()
+def _next_update(now):
+    for device in db.session.scalars(db.select(Device).filter_by(auto_update_enabled=True)):
+        if device.pi_link and not (device.pi_link.details or {}).get("https"):
+            continue
+        day = (device.auto_update_day or "sun").lower()
+        hour, minute = _parse_hhmm(device.auto_update_time)
+        slot = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        last = device.last_update_at
+        if last and last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        for offset in range(8):
+            due = slot + timedelta(days=offset)
+            if day not in ("daily", WEEKDAY_CODES[due.weekday()]):
+                continue
+            if last and last.astimezone(now.tzinfo).date() >= due.date():
+                continue
+            if device.pi_link and now >= due + timedelta(minutes=15):
+                continue
+            yield due.timestamp() - now.timestamp()
+            break
+
+
+def _next_sync(now):
+    url, key, _, minutes = get_immich_settings()
+    if not url or not key or minutes <= 0:
+        return
+    for last in db.session.scalars(db.select(ImmichAlbum.last_synced_at).filter_by(enabled=True)):
+        if not last:
+            yield 0
+        else:
+            yield last.replace(tzinfo=timezone.utc).timestamp() + 60 * minutes - now.timestamp()
+
+
+def _next_probe(now):
+    # Managed displays are represented by their actual live socket.
+    if db.session.scalar(db.select(Device.id).where(~Device.pi_link.has()).limit(1)):
+        yield 0
+
+
+class Deadlines:
+    """One sleeping thread per kind of work. Slow imports cannot block a send."""
+
+    def __init__(self, app):
+        self.app = app
+        self.stop = Event()
+        self.jobs = [
+            ({"schedules"}, _next_schedule, run_due_schedules, 1),
+            ({"devices"}, _next_update, run_due_node_updates, 60),
+            ({"devices"}, _next_probe, poll_devices_online, 60),
+            ({"immich", "ai-status"}, _next_sync, sync_due_immich_albums, 60),
+        ]
+        self.events = [Event() for _ in self.jobs]
+
+    def start(self):
+        for wake, (_, deadline, run, floor) in zip(self.events, self.jobs):
+            Thread(target=self._loop, args=(wake, deadline, run, floor),
+                   name=run.__name__, daemon=True).start()
+
+    def changed(self, topics):
+        for wake, (relevant, *_) in zip(self.events, self.jobs):
+            if relevant & topics:
+                wake.set()
+
+    def close(self):
+        self.stop.set()
+        for wake in self.events:
+            wake.set()
+
+    def _loop(self, wake, deadline, run, floor):
+        import time
+
+        next_allowed = 0
+        while not self.stop.is_set():
+            wake.clear()
+            try:
+                with self.app.app_context():
+                    delay = min(deadline(now_local()), default=None)
+                if self.stop.is_set():
+                    break
+                if delay is None:
+                    wake.wait()
+                    continue
+                delay = max(delay, next_allowed - time.monotonic())
+                if delay > 0:
+                    wake.wait(min(delay, 3600))  # also recover from clock corrections
+                    continue
+                run(self.app)
+                next_allowed = time.monotonic() + floor
+            except Exception:
+                logger.exception("Failed to process %s", run.__name__)
+                self.stop.wait(30)
+
+
+def start_scheduler(app):
+    if app.config.get("START_SCHEDULER", True):
+        deadlines = Deadlines(app)
+        app.extensions["inky_deadlines"] = deadlines
+        deadlines.start()

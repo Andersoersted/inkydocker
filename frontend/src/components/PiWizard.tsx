@@ -11,7 +11,7 @@ const phases = [
   ['installing', 'Installing the display software'],
   ['rebooting', 'Restarting the Pi'],
   ['detecting', 'Detecting the display'],
-  ['first_image', 'Showing the welcome image'],
+  ['connecting', 'Connecting to the hub'],
   ['ready', 'Connected to InkyDocker'],
 ]
 
@@ -34,7 +34,7 @@ export function PiWizard({ onClose, onDone }: { onClose: () => void; onDone: (id
     refetchInterval: q => ['ready', 'expired'].includes(q.state.data?.phase || '') ? false : 3000,
   })
   const phase = status.data?.phase || 'waiting'
-  const device = status.data?.device
+  const device = phase === 'ready' ? status.data?.device : null
   const index = phases.findIndex(([id]) => id === phase)
   const problem = phase === 'install_error' ? 'Installation stopped. Check internet access and free space, then start again.'
     : phase === 'display_error' ? 'The display did not start. Power off, check the panel connection, then power on again.'
@@ -105,11 +105,12 @@ export function PiWizard({ onClose, onDone }: { onClose: () => void; onDone: (id
         <div className="space-y-3 self-center text-sm text-stone-600">
           {device ? <>
             <p className="font-medium text-emerald-800">{device.display_name} · {device.resolution}</p>
-            <p>Choose a photo from the Library or open the display to send one now. Updates are scheduled for Sunday at 03:00.</p>
+            <p>Choose a photo from the Library or open the display to send one now.</p>
             <button className={primary} onClick={finish}>Manage display <ArrowRight className="h-4 w-4" /></button>
           </> : <>
             <p>{problem || 'Leave the Pi powered on. Setup can take several minutes and includes one restart. The screen may flash during its first refresh.'}</p>
             {phase === 'waiting' && <p>If nothing changes, check that the Pi can reach the hub address on your network.</p>}
+            {phase === 'connecting' && <p>The Pi has paired. Waiting for the live connection to open.</p>}
             {status.isError && <p role="alert">{status.error.message}</p>}
             <button disabled={busy} className="text-xs font-medium underline" onClick={() => run(async () => {
               if (!confirm('Cancel pairing? Installation already running on the Pi will continue.')) return
@@ -133,7 +134,7 @@ export function PiWizard({ onClose, onDone }: { onClose: () => void; onDone: (id
         <div className="rounded-xl bg-stone-50 p-4 text-sm leading-relaxed text-stone-600">
           <p className="font-semibold text-stone-900">Before you connect</p>
           <ol className="ml-4 mt-2 list-decimal space-y-1">
-            <li>In <a className="underline" href="https://www.raspberrypi.com/software/" target="_blank" rel="noreferrer">Raspberry Pi Imager</a>, choose Raspberry Pi OS Lite (64-bit).</li>
+            <li>In <a className="underline" href="https://www.raspberrypi.com/software/" target="_blank" rel="noreferrer">Raspberry Pi Imager</a>, choose Raspberry Pi OS Lite. We recommend 64-bit for the Zero 2 W. The original Zero W needs 32-bit.</li>
             <li>Set a hostname, username, password and Wi-Fi. Under Remote Access, enable SSH with password authentication.</li>
             <li>Write the card, insert it into the Pi and power on. Give it a few minutes to join Wi-Fi.</li>
           </ol>
@@ -178,7 +179,7 @@ export function PiWizard({ onClose, onDone }: { onClose: () => void; onDone: (id
         <label className="mt-3 block max-w-lg">Hub address reachable from the Pi
           <input type="url" required className={field} value={hub} onChange={e => setUrl(e.target.value)} />
         </label>
-        <p className="my-2 text-xs leading-relaxed">If the hub cannot reach your home Wi-Fi, enter a display name and run one command from your Mac’s SSH session.</p>
+        <p className="my-2 text-xs leading-relaxed">Use the HTTPS address your Pi can reach. If the hub cannot reach your home Wi-Fi, enter a display name and run the setup command from your SSH session.</p>
         <button type="button" className="rounded-lg border border-stone-300 px-3 py-2 text-xs font-medium"
           disabled={busy || !name.trim()} onClick={() => run(() => start('command'))}>Get setup command</button>
       </details>

@@ -1,6 +1,5 @@
 """One-way album sync, original storage and the actual display queue."""
 
-import base64
 from datetime import timedelta
 from io import BytesIO
 from pathlib import Path
@@ -14,7 +13,7 @@ from backend.services import immich_sync, scheduler_service
 from backend.services.time_helpers import now_local, utcnow
 from tests.conftest import make_image_bytes
 from tests.test_immich import FakeImmichClient
-from tests.test_managed_pi import pair, post
+from tests.test_managed_pi import confirm, offer, pair
 
 SUBS = "/api/v1/immich/subscriptions"
 SCHEDULES = "/api/v1/schedules"
@@ -136,6 +135,7 @@ def test_preview_is_upgraded_in_place_and_source_replacement_is_synced(
     client.patch("/api/v1/settings", json={"immich_download_quality": "original"})
     assert not client.post(sub + "/sync").json["errors"]
     assert remote.downloads == [("blue", "preview"), ("blue", "original")]
+    previous = client.get(f"/api/v1/content/{original}").json["item"]
     revised = make_image_bytes(64, 48, "green").getvalue()
     remote.albums_map["a"]["assets"][0]["checksum"] = "changed"
     monkeypatch.setattr(remote, "download_asset_bytes", lambda *a, **k: (revised, "image/jpeg"))
@@ -143,6 +143,7 @@ def test_preview_is_upgraded_in_place_and_source_replacement_is_synced(
     assert albums(client)["a"]["content_ids"] == [original]
     item = client.get(f"/api/v1/content/{original}").json["item"]
     assert client.get(item["media_url"]).data == revised
+    assert item["thumbnail_url"] != previous["thumbnail_url"]
 
 
 def test_offline_pi_does_not_receive_a_removed_photo_and_resumes_after_empty(
@@ -154,25 +155,24 @@ def test_offline_pi_does_not_receive_a_removed_photo_and_resumes_after_empty(
     assert client.post(run).json["status"] == "success"
     remote.albums_map["a"]["assets"] = [photo("green")]
     assert client.post(sub + "/sync").json["removed"] == 1
-    assert "frame" not in post(client, token).json
+    assert offer(client, token) is None
     with app.app_context():
         assert SendHistory.query.one().status == "superseded"
     client.post(run)
-    frame = post(client, token).json["frame"]
-    post(client, token, shown=frame["id"])
+    frame = offer(client, token)
+    confirm(client, token, frame)
     remote.albums_map["a"]["assets"] = []
     client.post(sub + "/sync")
     assert albums(client)["a"]["content_ids"] == []
     assert client.post(run).json["status"] == "waiting"
-    clear = post(client, token).json["frame"]
-    assert Image.open(BytesIO(base64.b64decode(clear["jpeg"]))).getextrema() == ((255, 255),) * 3
-    post(client, token, shown=clear["id"])
+    clear = offer(client, token)
+    assert Image.open(BytesIO(confirm(client, token, clear))).getextrema() == ((255, 255),) * 3
     assert client.post(run).json["status"] == "waiting"
-    assert "frame" not in post(client, token).json
+    assert offer(client, token) is None
     remote.albums_map["a"]["assets"] = [photo("red")]
     client.post(sub + "/sync")
     assert client.post(run).json["status"] == "success"
-    assert "frame" in post(client, token).json
+    assert offer(client, token) is not None
 
 
 def test_empty_album_never_clears_a_manual_frame(client, remote):
@@ -181,15 +181,16 @@ def test_empty_album_never_clears_a_manual_frame(client, remote):
     run = rotate(client, int(route.split("/")[-1]), name="My label")
     client.post(run)
     client.post(route + "/upload", data={"file": (make_image_bytes(), "manual.jpg")})
-    manual = post(client, token).json["frame"]
+    manual = offer(client, token)
+    assert manual["force"]
     remote.albums_map["a"] = {"album_name": "Renamed", "assets": []}
     client.post(sub + "/sync")
     assert client.get(SCHEDULES).json["schedules"][0]["name"] == "My label"
     assert client.post(run).json["status"] == "waiting"
-    assert post(client, token).json["frame"] == manual
-    post(client, token, shown=manual["id"])
+    assert offer(client, token)["id"] == manual["id"]
+    confirm(client, token, manual)
     assert client.post(run).json["status"] == "waiting"
-    assert "frame" not in post(client, token).json
+    assert offer(client, token) is None
 
 
 def test_upgrade_preserves_crops_and_schedules_and_fetches_original_once(

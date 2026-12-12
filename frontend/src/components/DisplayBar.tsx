@@ -1,5 +1,6 @@
 import { Monitor, Wifi, WifiOff } from 'lucide-react'
 import type { Device } from '../api/client'
+import { confirmedPreview, DeliveryStatus } from './DeliveryStatus'
 
 interface DisplayBarProps {
   devices: Device[]
@@ -47,10 +48,10 @@ export function DisplayBar({
             }`}
           >
             <div className="relative h-14 w-20 shrink-0 overflow-hidden rounded-xl border border-stone-200 bg-stone-100">
-              {device.last_sent ? (
+              {confirmedPreview(device) ? (
                 <img
-                  src={device.last_sent.thumbnail_url}
-                  alt={device.last_sent.title}
+                  src={confirmedPreview(device)}
+                  alt={device.last_sent?.title ?? 'Confirmed preview'}
                   className="h-full w-full object-cover"
                 />
               ) : (
@@ -77,9 +78,12 @@ export function DisplayBar({
               <p className="mt-0.5 text-xs text-stone-500">
                 {device.resolution} · {device.orientation}
               </p>
-              <p className="mt-0.5 truncate text-xs text-stone-400">
-                {device.last_sent ? device.last_sent.title : 'Nothing sent yet'}
-              </p>
+              <div aria-live="polite" className="mt-1 flex items-center gap-1 text-xs text-stone-500">
+                <DeliveryStatus status={device.delivery_status} />
+                <span className="truncate">{device.last_sent && (device.frame_pending || device.delivery_status === 'error') ? 'Previous · ' : ''}{device.last_sent?.title ?? (
+                  device.last_sent_at ? 'Last image' : device.delivery_status ? '' : 'Nothing sent yet'
+                )}</span>
+              </div>
             </div>
           </button>
         )

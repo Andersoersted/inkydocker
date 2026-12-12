@@ -16,6 +16,7 @@ import {
 import { api, type Device, type DiscoveredNode } from '../api/client'
 import { PiWizard } from '../components/PiWizard'
 import { NodeControlPanel } from '../components/NodeControlPanel'
+import { confirmedPreview, DeliveryStatus } from '../components/DeliveryStatus'
 
 interface DisplaysPageProps {
   devices: Device[]
@@ -323,10 +324,10 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
               >
                 <div className="flex items-center gap-4">
                   <div className="relative h-16 w-24 overflow-hidden rounded-xl border border-stone-200 bg-stone-100">
-                    {d.last_sent ? (
+                    {confirmedPreview(d) ? (
                       <img
-                        src={d.last_sent.thumbnail_url}
-                        alt={d.last_sent.title}
+                        src={confirmedPreview(d)}
+                        alt={d.last_sent?.title ?? 'Confirmed preview'}
                         className="h-full w-full object-cover"
                       />
                     ) : (
@@ -354,6 +355,7 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
                         {d.online ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
                         {d.online ? 'Online' : 'Offline'}
                       </span>
+                      <DeliveryStatus status={d.delivery_status} />
                       {d.node_version && (
                         <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-500">
                           {d.node_version}

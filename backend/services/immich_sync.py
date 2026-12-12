@@ -16,7 +16,6 @@ from sqlalchemy import func
 from backend.extensions import db
 from backend.models import AppSettings, ContentItem, ImmichAlbum, ImmichAsset, PiLink, ScheduleRule, SendHistory
 from backend.services.ai_tagger import tagging_queue
-from backend.services.image_processing import create_thumbnail
 from backend.services.immich_client import (
     ImmichClient,
     ImmichClientError,
@@ -120,15 +119,17 @@ def _serialized(operation):
 
 def _cancel_removed_frames(album_id: str, retained: set[int]) -> None:
     """An offline managed Pi must not receive a removed photo when it reconnects."""
+    from backend.services import managed_pi
+
+    managed_pi.lock_queue()
     pending = db.session.execute(
         db.select(PiLink, SendHistory).join(SendHistory, PiLink.history_id == SendHistory.id)
+        .execution_options(populate_existing=True)
         .where(SendHistory.immich_album_id == album_id)
     )
     for link, record in pending:
         if record.content_id not in retained:
-            record.status = "superseded"
-            record.message = "Photo left the subscribed album before delivery"
-            link.frame_id = link.frame = link.history_id = None
+            managed_pi.cancel_pending(link, record)
 
 
 @_serialized
@@ -204,11 +205,11 @@ def _sync_album_contents(
             try:
                 raw, _ = immich.download_asset_bytes(asset_id, quality=quality)
                 path = os.path.join(staging, build_local_filename(asset_id, original))
+                thumbnail = thumb_path_for(thumbs, os.path.basename(path))
                 if quality == "original":
-                    path, width, height = save_original(raw, path)
+                    path, width, height = save_original(raw, path, thumbnail_path=thumbnail)
                 else:
-                    width, height = save_image_bytes_as_jpeg(raw, path)
-                thumbnail = create_thumbnail(path, thumb_path_for(thumbs, os.path.basename(path)))
+                    width, height = save_image_bytes_as_jpeg(raw, path, thumbnail_path=thumbnail)
                 prepared.append((asset, item, (path, thumbnail, width, height)))
             except Exception as exc:
                 logger.error("Could not copy Immich asset %s: %s", asset_id, exc)
@@ -245,6 +246,7 @@ def _sync_album_contents(
                 item.immich_asset_id = asset_id
                 item.immich_quality = quality
                 item.immich_checksum = asset.get("checksum")
+                item.updated_at = utcnow()
             item.tags = _merge_tag(item.tags, album.tag_name)
             if asset_id in links:
                 links[asset_id].original_filename = original

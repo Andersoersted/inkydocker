@@ -6,7 +6,7 @@ services:
         - USE_GPU=${USE_GPU:-false}
         - INSTALL_AI=${INSTALL_AI:-true}
         - PYTHON_VERSION=${PYTHON_VERSION:-3.14}
-    image: ${DOCKER_USERNAME:-yourusername}/inkydocker:${IMAGE_TAG:-latest}${USE_GPU:+-gpu}
+    image: ${DOCKER_USERNAME:-yourusername}/inkydocker:${IMAGE_TAG:-latest}${IMAGE_SUFFIX:-}
     ports:
       - "${PORT:-5001}:5001"
     # Optional (Linux): uncomment network_mode: host to enable mDNS (_inkynode._tcp) auto-discovery.
@@ -22,6 +22,9 @@ services:
       - USE_GPU=${USE_GPU:-false}
       - AI_INITIAL_MODEL=${AI_INITIAL_MODEL:-}
       - START_TAGGER_WORKER=${START_TAGGER_WORKER:-true}
+      - INKY_DASHBOARD_USER=${INKY_DASHBOARD_USER:-}
+      - INKY_DASHBOARD_PASSWORD=${INKY_DASHBOARD_PASSWORD:-}
+      - INKY_ALLOW_HTTP=${INKY_ALLOW_HTTP:-false}
       - BROWSERLESS_TOKEN=${BROWSERLESS_TOKEN:-}
       - AUTO_TAG_ON_UPLOAD=${AUTO_TAG_ON_UPLOAD:-true}
     healthcheck:

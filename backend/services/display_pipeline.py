@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 
 from flask import current_app
 from PIL import Image
@@ -13,9 +14,8 @@ from backend.services.managed_pi import queue_frame
 from backend.services.device_client import DeviceCommunicationError, send_image_to_device
 from backend.services.image_processing import (
     create_thumbnail,
-    image_to_jpeg_bytes,
     parse_resolution,
-    prepare_image_for_device,
+    prepare_jpeg_for_device,
 )
 from backend.services.path_helpers import thumb_path_for
 from backend.services.providers import capture_webpage_screenshot, render_widget
@@ -76,14 +76,14 @@ def render_preview_bytes(item: ContentItem, device: Device) -> bytes:
     """Render an upright JPEG preview of how item will appear on device."""
     media_path = os.path.join(current_app.config["MEDIA_FOLDER"], item.filename)
     crop_info = get_crop_for_device(item.id, device.id)
-    img = prepare_image_for_device(
+    return prepare_jpeg_for_device(
         media_path,
         resolution=device.resolution,
         orientation=device.orientation,
         crop_info=crop_info,
         rotate_for_hardware=False,
+        quality=90,
     )
-    return image_to_jpeg_bytes(img, quality=90)
 
 
 def send_content_to_device(
@@ -92,8 +92,11 @@ def send_content_to_device(
     refresh_if_dynamic: bool = False,
     *,
     immich_album_id: str | None = None,
+    force: bool = True,
 ) -> SendHistory:
     """Optionally refresh dynamic content, crop/rotate for device, send, and record history."""
+    render_started = time.monotonic()
+    scheduled_start = None if force else utcnow()
     if refresh_if_dynamic and item.kind in ("webpage", "widget"):
         try:
             dev_w, dev_h = parse_resolution(device.resolution)
@@ -111,17 +114,21 @@ def send_content_to_device(
         raise FileNotFoundError(f"Media file not found: {item.filename}")
 
     crop_info = get_crop_for_device(item.id, device.id)
-    final_img = prepare_image_for_device(
+    image_bytes = prepare_jpeg_for_device(
         media_path,
         resolution=device.resolution,
         orientation=device.orientation,
         crop_info=crop_info,
         rotate_for_hardware=True,
+        quality=95,
     )
-    image_bytes = image_to_jpeg_bytes(final_img, quality=95)
 
     if device.pi_link:
-        return queue_frame(device, image_bytes, item.title, item.id, immich_album_id=immich_album_id)
+        return queue_frame(
+            device, image_bytes, item.title, item.id, immich_album_id=immich_album_id, force=force,
+            render_ms=round((time.monotonic() - render_started) * 1000),
+            scheduled_start=scheduled_start,
+        )
 
     try:
         send_kwargs: dict = {"extra_data": {"source": item.kind, "title": item.title}}

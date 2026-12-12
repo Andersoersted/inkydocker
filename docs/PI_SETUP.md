@@ -2,16 +2,16 @@
 
 Use a normal Raspberry Pi OS card. Once Raspberry Pi Imager finishes writing it, put the card straight into the Pi. **You do not need to open the card in Finder, copy files or use Terminal for the guided setup.**
 
-You'll need a 64-bit Raspberry Pi, a compatible Pimoroni Inky display, a microSD card, a power supply, internet access and a running [InkyDocker hub](../README.md#quick-start-docker). Attach the display with the Pi powered off.
+You'll need a Raspberry Pi running 32-bit or 64-bit Pi OS, a compatible Pimoroni Inky display, a microSD card, a power supply, internet access and a running [InkyDocker hub](../README.md#quick-start-docker). Attach the display with the Pi powered off.
 
 For the guided installation, the computer running the hub must be able to connect to the Pi over your network. Open the hub over HTTPS or on the hub computer at localhost. If your hub runs elsewhere and cannot reach your home Wi-Fi, see [Install from a Mac](#install-from-a-mac).
 
 ## 1. Prepare the Pi
 
-If your Pi already runs 64-bit Raspberry Pi OS Bookworm or newer and accepts password logins over SSH, skip to step 2.
+If your Pi already runs Raspberry Pi OS Bookworm or Trixie and accepts password logins over SSH, skip to step 2.
 
 1. Install [Raspberry Pi Imager](https://www.raspberrypi.com/software/) and insert the microSD card into your computer.
-2. Select your Pi model, then choose **Raspberry Pi OS Lite (64-bit)**. Look under **Raspberry Pi OS (other)** if needed. Choose the correct card. **Writing it erases everything on that card.**
+2. Select your Pi model, then choose **Raspberry Pi OS Lite**. Use **32-bit** for the original Zero or Zero W. For a Zero 2 W choose **64-bit** or **32-bit**. If unsure, 32-bit is compatible with both Zero generations. The installer selects the matching binary automatically. Look under **Raspberry Pi OS (other)** if needed. Choose the correct card. **Writing it erases everything on that card.**
 3. In the customisation screens, set a unique hostname such as `frame`, a username such as `alex`, and a strong password. Remember all three. Use a different hostname for every Pi.
 4. Choose your country, Wi-Fi name and Wi-Fi password. You can also use Ethernet.
 5. Under **Remote Access**, enable **SSH** and select **Use password authentication**. This lets InkyDocker sign in once to install the display software. [Raspberry Pi’s SSH instructions](https://www.raspberrypi.com/documentation/computers/remote-access.html#enable-the-ssh-server) show the options.
@@ -36,7 +36,7 @@ Enter the **Pi username** and **Pi password** from step 1. These are separate fr
 
 ![Confirm the address and enter the Raspberry Pi login](pi-setup/login.png)
 
-Keep the Pi plugged in. The wizard follows installation, reboot, panel detection and the first refresh. Installation needs internet access and may take several minutes. The screen may flash several times while refreshing. Return to **Displays** in the same browser if you reload the page.
+Keep the Pi plugged in. The wizard follows installation, reboot, panel detection and the connection to the hub. Installation leaves the panel unchanged until you send something. Installation needs internet access and may take several minutes. Return to **Displays** in the same browser if you reload the page.
 
 When **Your display is ready** appears, choose **Manage display**.
 
@@ -45,13 +45,13 @@ When **Your display is ready** appears, choose **Manage display**.
 ## 4. Show the first photo
 
 1. Open **Library** and upload or choose a photo. Select your new display.
-2. Adjust the crop and send it. The hub crops the original before reducing it to the panel resolution. The Pi checks for changes about every 15 seconds. Allow another 30 seconds or more for the physical refresh.
-3. Check **Displays → Manage → Send History**. A queued image becomes successful once the Pi confirms the refresh.
+2. Adjust the crop and send it. The hub crops the original before reducing it to the panel resolution. The hub offers the photo immediately over the live connection. Allow time for the physical refresh. The screen may flash several times.
+3. Check **Displays → Manage → Send History**. Look for **Displayed** after the Pi confirms the refresh. Compare orientation, framing and colours with the actual panel. A scheduled repeat should show **Unchanged** without flashing the panel.
 4. To change photos automatically, open **Schedule → New Schedule → Photo Rotation**. Choose photos or a subscribed Immich album, a time window and the interval. Outside planned blocks the display keeps its last image.
 
 ## Where to see status and make changes
 
-- **InkyDocker** manages photos, orientation, schedules and updates. New managed displays check for the hub’s tested app and driver release on Sundays at 03:00 in the hub time zone. Adjust this under **Displays → Manage → Automatic display updates**. **Update now** requests the release immediately. Debian security updates run separately on the Pi.
+- **InkyDocker** manages photos, orientation, schedules and updates. Displays enrolled over HTTPS check for the hub’s tested app and driver release on Sundays at 03:00 in the hub time zone. Adjust this under **Displays → Manage → Automatic display updates**. **Update now** requests the release immediately. Debian security updates run separately on the Pi.
 - **The Pi’s own web page** shows the last image, connection, display model, resolution, driver and system usage. Choose **Open local status page** from the display in InkyDocker, or visit `http://frame.local` using your hostname or IP. This page is read-only. People on the same network can see the photo. Keep it on a trusted network.
 - **After installation** the Pi contacts the hub on its own. You can disable SSH if you no longer use it. No router port forwarding is required. If the network goes down, the last image stays on the screen. On reconnection the Pi requests the latest pending image.
 
@@ -65,7 +65,7 @@ When **Your display is ready** appears, choose **Manage display**.
 | The hub is open at localhost | Expand **Hub address and manual SSH option**. Give the Pi a hub address it can reach, such as the hub computer’s LAN address with port 5001 or its HTTPS domain. Localhost on the Pi refers to the Pi itself. |
 | Waiting for the Pi after installation | Check that the Pi can reach the hub and the internet. A proxy login must allow the authenticated device route described below. An unused setup key expires after 24 hours. **Start over** cancels the pending key. |
 | The display cannot be detected | Switch off power. Check the connector, ribbon cable and panel model, then power on again. |
-| The photo stays queued | Check the Pi’s local status page. Wait for the refresh to finish and the Pi to check in again. A more recent photo takes priority over an older pending one. |
+| The photo stays queued | Check the Pi’s local status page. Wait for the refresh to finish and the Pi to reconnect. A more recent photo takes priority over an older pending one. |
 
 ## Install from a Mac
 
@@ -78,8 +78,10 @@ Use this fallback if the hub runs outside your home network or you use SSH keys.
 
 ## Notes for self-hosters
 
-Protect the dashboard with a login and HTTPS. The guided SSH installer connects only to a private IPv4 address on TCP port 22, with a specific host key confirmed by the operator. It checks for a 64-bit OS and Raspberry Pi configuration tools. The installer uses a temporary systemd unit, enables SPI and I²C, installs the tested Pimoroni driver, enables unattended security updates and reboots once.
+Protect the dashboard with a login and HTTPS. The guided SSH installer connects only to a private IPv4 address on TCP port 22, with a specific host key confirmed by the operator. It checks the Pi OS userspace and Raspberry Pi configuration tools. The installer uses a temporary systemd unit, enables SPI and I²C, installs the tested Pimoroni driver, enables unattended security updates and reboots once. Use a fresh card and a new hub database.
 
-A reverse proxy should keep its usual dashboard authentication on all management routes. For **only** `POST /api/v1/pi/check-in`, pass the device’s `X-Inky-Key` header to the hub with the same network allowlist. This route verifies its own key. It never accepts a dashboard password or returns another display’s images. See the [protocol notes](NODE_PROTOCOL.md#managed-display-setup) for details.
+The Pi needs an address it can reach after reboot. Use a stable HTTPS domain. For an isolated test network, the hub can explicitly enable HTTP with `INKY_ALLOW_HTTP=true`. Credentials and photos travel in cleartext in this mode. Remote update and reboot require HTTPS.
 
-For diagnostics on the Pi, use `sudo journalctl -u inky-firstboot -u rpiinky -u rpiinky-upgrade --no-pager -n 100`. Existing standalone installations keep their previous interface until you enroll them. Avoid adding the same Pi twice.
+At a reverse proxy, pass `POST /device/v1/pair`, WebSocket upgrades at `GET /device/v1/connect` and GET/HEAD downloads under `/device/v1/release/` through to port 5001 without a browser login. Forward `X-Inky-Key` on pairing and WebSocket requests. Protect the rest of the site, including `/api/v1/events`, with a login. Avoid buffering that stream. See the [protocol notes](NODE_PROTOCOL.md).
+
+For diagnostics on the Pi, use `sudo journalctl -u inky-firstboot -u rpiinky -u rpiinky-maintenance --no-pager -n 100`. Avoid adding the same Pi twice.

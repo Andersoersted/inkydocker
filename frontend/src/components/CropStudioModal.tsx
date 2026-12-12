@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import Cropper, { type Area } from 'react-easy-crop'
 import { Calendar, Check, Heart, RefreshCw, Send, Sparkles, X } from 'lucide-react'
 import { api, type ContentItem, type Device } from '../api/client'
+import { DeliveryStatus } from './DeliveryStatus'
 
 interface CropStudioModalProps {
   item: ContentItem
@@ -44,6 +45,7 @@ export function CropStudioModal({
 
   const [busy, setBusy] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
+  const [sentTo, setSentTo] = useState<number>()
   const [error, setError] = useState<string | null>(null)
 
   const activeDevice = devices.find((d) => d.id === deviceId)
@@ -126,7 +128,8 @@ export function CropStudioModal({
     try {
       await saveCropAndMetadata()
       const delivery = await api.sendContent(item.id, deviceId)
-      setToast(delivery.status === 'queued' ? 'Queued. Waiting for the screen to refresh.' : `Sent to ${activeDevice?.friendly_name ?? 'display'}!`)
+      setSentTo(deviceId)
+      setToast(delivery.status === 'queued' ? null : `Sent to ${activeDevice?.friendly_name ?? 'display'}!`)
       onUpdated()
     } catch (e) {
       setError((e as Error).message)
@@ -276,6 +279,12 @@ export function CropStudioModal({
               {error && (
                 <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
                   {error}
+                </div>
+              )}
+              {activeDevice?.delivery_status && sentTo === deviceId && (
+                <div className="flex items-center gap-2 text-xs text-stone-600" role="status">
+                  {activeDevice.friendly_name}
+                  <DeliveryStatus status={activeDevice.delivery_status} />
                 </div>
               )}
               {toast && (

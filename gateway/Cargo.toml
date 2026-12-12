@@ -1,0 +1,21 @@
+[package]
+name = "inky-gateway"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+futures-util = "0.3"
+sha2 = "0.10"
+subtle = "2"
+inky-protocol = { path = "../vendor/inky-protocol" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+
+[dev-dependencies]
+tokio-tungstenite = "0.29"

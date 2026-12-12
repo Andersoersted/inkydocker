@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { albumLabel, useImmichAlbums } from './ImmichAlbums'
-import type { ContentItem } from '../api/client'
+import { ContentPager, useContentPage } from './ContentPage'
 
 export interface Source {
   mode: 'all' | 'picked' | 'immich'
@@ -10,17 +10,14 @@ export interface Source {
   favorites: boolean
 }
 
-export function PhotoSource({ photos, source, onChange }: {
-  photos: ContentItem[]
+export function PhotoSource({ source, onChange }: {
   source: Source
   onChange: (source: Source) => void
 }) {
   const [search, setSearch] = useState('')
   const albums = useImmichAlbums(source.mode === 'immich')
   const update = (patch: Partial<Source>) => onChange({ ...source, ...patch })
-  const matches = photos.filter(photo =>
-    [photo.title, ...photo.tags].join(' ').toLowerCase().includes(search.trim().toLowerCase()),
-  )
+  const photos = useContentPage({ kind: 'photo', search, enabled: source.mode === 'picked' })
   return (
     <fieldset className="space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-3">
       <legend className="sr-only">Photos to rotate</legend>
@@ -36,8 +33,10 @@ export function PhotoSource({ photos, source, onChange }: {
         <>
           <input type="search" aria-label="Find photos" placeholder="Search titles and tags" value={search}
             onChange={event => setSearch(event.target.value)} className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm" />
-          <div className="grid max-h-48 grid-cols-3 gap-2 overflow-auto sm:grid-cols-4">
-            {matches.map(photo => {
+          {photos.error ? <p role="alert">Could not load photos.</p> : photos.pending
+            ? <p>Loading photos…</p> : !photos.items.length && <p>No photos match.</p>}
+          <div key={photos.pager.page} className="grid max-h-48 grid-cols-3 gap-2 overflow-auto sm:grid-cols-4">
+            {photos.items.map(photo => {
               const index = source.ids.indexOf(photo.id)
               const selected = index !== -1
               return (
@@ -51,6 +50,7 @@ export function PhotoSource({ photos, source, onChange }: {
               )
             })}
           </div>
+          <ContentPager pager={photos.pager} />
           <p className="text-xs text-stone-600">{source.ids.length} selected · Photos play in the order you pick them.</p>
         </>
       )}

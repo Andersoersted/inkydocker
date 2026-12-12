@@ -12,25 +12,24 @@ A clean, modern Docker application for controlling networked e-ink displays (suc
 - **Display & Crop Studio**: Interactive pan/zoom cropping locked to each display's exact aspect ratio and orientation (landscape or portrait), with **Fill & Crop** and **Fit Whole Image (letterbox matte)** framing saved per display.
 - **Integrated AI Auto-Tagging**: Tags uploaded and imported photos locally with a choice of three models. Search the tags or use them in photo playlists.
 - **Effortless Scheduling & Photo Playlists**: Visual 7-day overview + rules supporting One-Time, Daily, Weekly, Monthly, Every-N-Minutes (great for Weather/RSS/Webpages with auto-refresh), and **Photo Rotation Playlists** (filter by favorites or AI tags).
-- **Easy `inky-node` Discovery & Control Panel**: Auto-discover nodes via mDNS, LAN subnet scan, or zero-config self-registration (with a copy-paste setup command & pairing token). Click any connected display to open its live **Node Control Panel** (screen preview, CPU/RAM/disk/temp telemetry, direct image push, clear/info card, orientation, remote update/reboot, and live logs). See [docs/NODE_PROTOCOL.md](docs/NODE_PROTOCOL.md) for the `inky-node` v1 API spec.
-- **Single-Container Simplicity**: React 19 + Vite 8 + Tailwind CSS v4 frontend built into a single Python 3.14 + SQLite (WAL) container—no Redis, Celery, or Supervisor required.
+- **Managed displays** pair once and connect outbound. The Rust gateway sends native-size JPEGs over WebSockets. The dashboard shows live queue status, confirmed previews and history. Scheduled repeats can skip the physical refresh. See the [device protocol](docs/NODE_PROTOCOL.md).
+- **Single container** runs the Rust gateway on port 5001 and a private Python service for SQLite, schedules, image processing, Immich and AI. Use a fresh data directory for this release.
 
 ## Quick Start (Docker)
 
+Use a Linux amd64 or arm64 Docker host. Both images include the signed 32-bit and 64-bit Pi packages. The Pi itself runs its agent under systemd.
+
 ```bash
 cp .env.example .env
+# Set SECRET_KEY. Configure the dashboard login or a private authenticated proxy.
 docker compose up --build -d
 ```
 
-Open `http://localhost:5001`.
+Open [the dashboard](http://localhost:5001). For access from a Pi, use a reachable HTTPS address. Set both `INKY_DASHBOARD_USER` and `INKY_DASHBOARD_PASSWORD` for the built-in login. Leaving both empty delegates protection to your proxy. On an isolated test LAN only, `INKY_ALLOW_HTTP=true` permits cleartext enrollment. HTTP disables remote maintenance.
 
 ### Install a Pi display
 
-Use Raspberry Pi Imager to write Raspberry Pi OS Lite (64-bit). Set a username, password and Wi-Fi, then enable SSH with password authentication. Boot the Pi. Open **Displays → Add Display** to find it by hostname or IP and install over SSH. The wizard handles installation, pairing and the restart. No SD card file copying is needed.
-
-**[Follow the illustrated setup guide](docs/PI_SETUP.md)** for screenshots, troubleshooting, hub networking and the optional Mac Terminal method.
-
-The Pi retains a read-only local status page with its current image. Manage content, schedules and tested software updates in the hub. Keep the Pi on a trusted network. Protect the hub with HTTPS and a login.
+Use Raspberry Pi Imager to write Raspberry Pi OS Lite Bookworm or Trixie. Choose 32-bit for a Zero W. Either build works on a Zero 2 W. Set Wi-Fi and SSH, then open **Displays → Add Display**. The wizard selects the correct signed package using the OS architecture. Follow the [illustrated setup guide](docs/PI_SETUP.md) for SSH, proxy settings and a first physical test.
 
 ### Optional: Webpage Screenshots (Browserless)
 Uncomment the `browserless` service in `docker-compose.yml` (or point **Settings → Browserless URL** to an existing Browserless container).
@@ -56,8 +55,6 @@ New installations check for changes every 15 minutes. Existing hubs keep their s
 InkyDocker only reads from Immich. On Immich 3 it checks all pages against the album count before making changes. Failed listings keep the last local album available. Failed downloads defer removals. When a confirmed empty album reaches its next scheduled refresh, InkyDocker clears its own last image and waits for photos to return. A queued album photo removed before the managed Pi collects it is cancelled.
 
 Photos removed from an album leave its rotation. The Library keeps the local copies by default. To clean them up, enable **Delete local copies of photos removed from this album** on that subscription. A copy still used by another subscription stays in the Library. Manually deleting a copy in InkyDocker leaves the original in Immich and the next sync can restore it.
-
-**Upgrading an existing hub** · InkyDocker backs up SQLite before adding the source fields. The first sync can download previously converted photos again to store their original bytes. Allow space for the staged downloads. Existing photo IDs, crop settings and schedules are retained.
 
 ### Automatic photo tagging
 
@@ -87,7 +84,10 @@ INSTALL_AI=false docker compose up --build -d
 ## Project Structure
 
 ```text
+gateway/                # Rust HTTP, WebSocket and dashboard event listener
+vendor/inky-protocol/    # Shared messages from rpiinky
 backend/
+  pi/                   # Pinned signed agent packages and installer
   app.py                # Flask app factory + React SPA static serving
   config.py             # Environment-driven configuration
   models/               # Clean SQLAlchemy 2.0 models (Device, ContentItem, CropConfig, ScheduleRule, AppSettings)
@@ -104,3 +104,19 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/pytest -v
 ```
+
+Run `cargo test --locked --manifest-path gateway/Cargo.toml` and `cd frontend && npm ci && npm run build` for the gateway and UI. The [browser fixture](tests/browser/library.py) exercises a 5,000-photo library with simulated hardware. See the [release checks](docs/TESTING.md) for the architecture matrix and hardware tests.
+
+## Building a new Pi release
+
+Ordinary Docker builds use the packaged release in `backend/pi`. For changes to the agent, worker, installer or protocol, place `rpiinky`, `inky-node` and `inkydocker` beside each other. On the build machine install Python 3.11+, OpenSSL 3+, Rust, Zig and cargo-zigbuild. Run from this directory
+
+```sh
+rustup target add arm-unknown-linux-gnueabihf aarch64-unknown-linux-gnu
+python3 build_pi_setup.py
+docker compose build
+```
+
+Packaging locks the Rust dependencies, checks hashes for the Python wheels and signs a manifest containing both builds. It copies the shared protocol source into `vendor/`. Keep the generated public artifacts, `backend/services/pi_release.json` and protocol together. The Docker build verifies both archives and the signature.
+
+The first package build creates a private Ed25519 key at `~/.local/share/rpiinky/release.key` by default. Keep a private backup. Reuse this key (or specify its location with `--signing-key`) for every update to paired devices. Never add it to a repository, build context or container. A different signing key will fail verification on installed Pis.

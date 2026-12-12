@@ -4,7 +4,6 @@ SQLAlchemy>=2.0.40
 Pillow>=13.0.0
 pillow-heif>=1.0.0
 httpx>=0.28.1
-APScheduler>=3.11.3
 gunicorn>=25.0.0
 python-dotenv>=1.1.0
 tzdata>=2025.2

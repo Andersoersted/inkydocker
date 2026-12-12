@@ -53,7 +53,7 @@ def connection(host):
 # sudo has authenticated. Never put a password or a pairing key on a command line.
 BOOTSTRAP = """set -eu
 command -v raspi-config >/dev/null
-test "$(uname -m)" = aarch64
+case "$(dpkg --print-architecture)" in arm64|armhf) ;; *) exit 1 ;; esac
 umask 077
 file=$(mktemp /run/inky-install.XXXXXXXX)
 trap 'rm -f "$file"' EXIT
@@ -93,7 +93,7 @@ def _transfer(channel, password, script):
             break
         else:
             time.sleep(0.05)
-    raise SetupError("Could not start setup. Check for 64-bit Raspberry Pi OS, sudo access or an installation already running.")
+    raise SetupError("Could not start setup. Check for Raspberry Pi OS Bookworm or Trixie, sudo access or an installation already running.")
 
 
 def install(host, fingerprint, username, password, script):

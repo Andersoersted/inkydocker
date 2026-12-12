@@ -23,5 +23,7 @@ node_modules/
 .vscode/
 *.log
 
-# Pi installation payload generated during Docker build
-/backend/pi/
+# The signed Pi release is part of the hub. Optional SD images are local.
+/backend/pi/*.img.xz*
+/dist/
+/gateway/target/
