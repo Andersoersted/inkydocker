@@ -12,7 +12,7 @@ A clean, modern Docker application for controlling networked e-ink displays (suc
 - **Display & Crop Studio**: Interactive pan/zoom cropping locked to each display's exact aspect ratio and orientation (landscape or portrait), with **Fill & Crop** and **Fit Whole Image (letterbox matte)** framing saved per display.
 - **Integrated AI Auto-Tagging**: Tags uploaded and imported photos locally with a choice of three models. Search the tags or use them in photo playlists.
 - **Effortless Scheduling & Photo Playlists**: Visual 7-day overview + rules supporting One-Time, Daily, Weekly, Monthly, Every-N-Minutes (great for Weather/RSS/Webpages with auto-refresh), and **Photo Rotation Playlists** (filter by favorites or AI tags).
-- **Managed displays** pair once and connect outbound. The Rust gateway sends native-size JPEGs over WebSockets. The dashboard shows live queue status, confirmed previews and history. Scheduled repeats can skip the physical refresh. See the [device protocol](docs/NODE_PROTOCOL.md).
+- **Managed displays** pair once and connect outbound. The Rust gateway sends native-size indexed PNGs or JPEGs over WebSockets. The dashboard shows live queue status, confirmed previews and history. Scheduled repeats can skip the physical refresh. See the [device protocol](docs/NODE_PROTOCOL.md).
 - **Single container** runs the Rust gateway on port 5001 and a private Python service for SQLite, schedules, image processing, Immich and AI. Use a fresh data directory for this release.
 
 ## Quick Start (Docker)
@@ -32,6 +32,14 @@ The image runs as UID and GID 65532 by default and supports fresh named volumes.
 ### Install a Pi display
 
 Use Raspberry Pi Imager to write Raspberry Pi OS Lite Bookworm or Trixie. Choose 32-bit for a Zero W. Either build works on a Zero 2 W. Set Wi-Fi and SSH, then open **Displays → Add Display**. The wizard selects the correct signed package using the OS architecture. Follow the [illustrated setup guide](docs/PI_SETUP.md) for SSH, proxy settings and a first physical test.
+
+### Photo quality
+
+After upgrading the hub, install the matching Pi update from **Displays → Manage**. Once an 800 × 480 Inky Impression with controller AC073TC1A reconnects, open **Library → Crop & Edit → Preview inks**. Choose **Natural** for the original tones, **Enhanced** for gentle contrast and sharpening (default), or **Vivid** for more colour and contrast. Changes apply per photo and display. **Save Only** keeps the settings for the next send. The preview shows the ink pattern. Room lighting and the physical panel affect apparent colour.
+
+The hub corrects orientation, converts embedded colour profiles to sRGB, crops the full-size source, resizes with Lanczos, and dithers once at panel size. The Pi verifies the indexed PNG and passes the seven ink indices to its driver. Other controllers and older agents receive JPEG at quality 95 with full chroma resolution. Crop Studio warns when a crop needs enlarging. Choose **Fit Whole Image** to keep a small source at its native size with a matte.
+
+Keep the images volume mounted. The hub reuses finished library photos from `/app/images/rendered` across restarts. The source digest, crop, orientation, geometry, output format, profile and renderer version determine reuse. Draft previews do not write files. Changing framing produces a new version on the next saved preview or send. Deleting the library photo removes the associated renders. One-off uploads only retain the most recent confirmed preview. The data volume retains the delivery queue and latest confirmed frame.
 
 ### Optional: Webpage Screenshots (Browserless)
 Uncomment the `browserless` service in `docker-compose.yml` (or point **Settings → Browserless URL** to an existing Browserless container).

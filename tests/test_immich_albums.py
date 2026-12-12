@@ -146,6 +146,28 @@ def test_preview_is_upgraded_in_place_and_source_replacement_is_synced(
     assert item["thumbnail_url"] != previous["thumbnail_url"]
 
 
+def test_original_upgrade_rescales_immich_crop_and_clears_old_renders(
+    app, client, remote, sample_device, monkeypatch
+):
+    client.patch("/api/v1/settings", json={"immich_download_quality": "preview"})
+    subscription = subscribe(client, "a")
+    cid, = albums(client)["a"]["content_ids"]
+    path = f"/api/v1/content/{cid}"
+    crop = dict(x=10, y=20, width=500, height=300, device_id=sample_device, photo_profile="natural")
+    assert client.put(path + "/crop", json=crop).status_code == 200
+    assert client.get(path + f"/preview?device_id={sample_device}").status_code == 200
+    renders = Path(app.config["MEDIA_FOLDER"]) / "rendered"
+    assert len(list(renders.rglob("*.jpg"))) == 1
+    original = make_image_bytes(3200, 2400).getvalue()
+    monkeypatch.setattr(remote, "download_asset_bytes", lambda *a, **k: (original, "image/jpeg"))
+    client.patch("/api/v1/settings", json={"immich_download_quality": "original"})
+    assert not client.post(subscription + "/sync").json["errors"]
+    assert not list(renders.rglob("*.jpg"))
+    saved = client.get(path + f"/crop?device_id={sample_device}").json["crop"]
+    assert saved["photo_profile"] == "natural"
+    assert [saved[k] for k in ("x", "y", "width", "height")] == [40, 80, 2000, 1200]
+
+
 def test_offline_pi_does_not_receive_a_removed_photo_and_resumes_after_empty(
     client, app, remote
 ):

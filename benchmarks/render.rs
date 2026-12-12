@@ -2,7 +2,7 @@
 use cpu_time::ProcessTime;
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer, images::Image};
 use image::{DynamicImage, ImageDecoder, ImageReader};
-use jpeg_encoder::{ChromaSubsamplingMethod, ColorType, Encoder, SamplingFactor};
+use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 use std::{env, error::Error, fs, time::Instant};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -23,9 +23,7 @@ fn render(path: &str) -> Result<Vec<u8>> {
 
     let mut bytes = vec![];
     let mut encoder = Encoder::new(&mut bytes, 95);
-    encoder.set_sampling_factor(SamplingFactor::R_4_2_0);
-    // Match libjpeg's box-average chroma reduction instead of point sampling.
-    encoder.set_chroma_subsampling_method(ChromaSubsamplingMethod::Average);
+    encoder.set_sampling_factor(SamplingFactor::R_4_4_4);
     encoder.encode(dst.buffer(), 800, 480, ColorType::Rgb)?;
     Ok(bytes)
 }

@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from backend.extensions import db
 from backend.models import AppSettings, Device, PiLink
 from backend.services import managed_pi, pi_setup, pi_ssh
+from backend.services.photo_frames import INDEXED_FORMAT, frame_mime
 from backend.services.time_helpers import utcnow
 
 pi_bp = Blueprint("pi", __name__, url_prefix="/api/v1/pi")
@@ -129,6 +130,8 @@ def _info(link, data):
     device.resolution = "x".join(map(str, resolution))
     device.node_version = str(data.get("version") or "")[:64]
     device.capabilities = ["managed", "preview", "metrics", "update", "clear", "test"]
+    if data.get("indexed_format") == INDEXED_FORMAT and resolution == [800, 480]:
+        device.capabilities = [*device.capabilities, INDEXED_FORMAT]
     device.last_seen_at = utcnow()
     link.details = {
         "https": (link.details or {}).get("https", False),
@@ -211,7 +214,8 @@ def gateway(operation):
             link.device.last_seen_at = utcnow()
             link.session_id = None
         elif operation == "need":
-            return Response(managed_pi.dispatch(link, data.get("id")), mimetype="image/jpeg")
+            frame = managed_pi.dispatch(link, data.get("id"))
+            return Response(frame, mimetype=frame_mime(frame))
         elif operation in ("ack", "failed"):
             managed_pi.acknowledge(link, data.get("id"), data.get("sha256"),
                                    matched=data.get("matched") is True, failed=operation == "failed")

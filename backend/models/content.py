@@ -91,7 +91,9 @@ class ContentItem(db.Model):
             "width": self.width,
             "height": self.height,
             "file_size": self.file_size,
-            "media_url": f"/media/{self.filename}?v={ts}" + ("&view=1" if self.immich_asset_id else ""),
+            "media_url": f"/media/{self.filename}?v={ts}" + (
+                "&view=1" if self.immich_asset_id or self.filename.lower().endswith((".heic", ".heif")) else ""
+            ),
             "thumbnail_url": f"/thumbnails/{self.filename}?v={ts}",
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
@@ -119,6 +121,7 @@ class CropConfig(db.Model):
     height: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     fit_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="cover")
     background_color: Mapped[str] = mapped_column(String(16), nullable=False, default="#ffffff")
+    photo_profile: Mapped[str] = mapped_column(String(16), nullable=False, default="enhanced")
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow, nullable=False
     )
@@ -136,6 +139,7 @@ class CropConfig(db.Model):
             "height": self.height,
             "fit_mode": self.fit_mode,
             "background_color": self.background_color,
+            "photo_profile": self.photo_profile,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }
 
@@ -160,7 +164,7 @@ class SendHistory(db.Model):
     message: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     delivery_id: Mapped[Optional[str]] = mapped_column(String(32), unique=True)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
-    # JPEG bytes live only until the job finishes or is superseded.
+    # Historical column name. Holds JPEG or indexed PNG until the job finishes.
     jpeg: Mapped[Optional[bytes]] = mapped_column(LargeBinary, deferred=True)
     byte_count: Mapped[Optional[int]] = mapped_column(Integer)
     digest: Mapped[Optional[str]] = mapped_column(String(64))

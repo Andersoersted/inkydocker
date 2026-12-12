@@ -30,8 +30,8 @@ cargo build --manifest-path benchmarks/Cargo.toml --release --locked --target-di
   Each engine receives the same file within a format. Input hashes are recorded.
 - Each iteration reads, decodes, checks orientation, takes the central 4000×2400
   crop, downsamples with Lanczos3 and encodes an 800×480 JPEG at quality 95
-  with 4:2:0 sampling. Rust uses the JPEG-only path in `image`,
-  `fast_image_resize` and `jpeg-encoder` with averaged chroma samples.
+  with 4:4:4 sampling. Rust uses the JPEG-only path in `image`,
+  `fast_image_resize` and `jpeg-encoder` with full colour samples.
 - Pillow uses the hub's existing render and encode functions. The result cache
   and libvips operation cache are bypassed. The OS file cache stays warm.
   `VIPS_CONCURRENCY` defaults to 1. Codecs can use their own threads.
@@ -45,12 +45,12 @@ cargo build --manifest-path benchmarks/Cargo.toml --release --locked --target-di
 
 Real photos, color profiles, rotated EXIF, manual crops, repeated cached
 requests and target-host power measurements require separate checks.
-The HEIC case isolates a direct render from an HEIC source. The normal upload
-path may already convert the source to JPEG before a display send.
+The HEIC case isolates a direct render from an HEIC source. These JPEG benchmarks
+exclude the AC073TC1A indexed PNG path.
 
 ## Historical measurements on Apple Silicon
 
-Three runs on the same Apple M5 Max host in an ARM64 Linux VM with six virtual
+These measurements used the earlier 4:2:0 encoder. Three runs on the same Apple M5 Max host in an ARM64 Linux VM with six virtual
 CPUs used Python 3.14.11, libvips 8.16.1 and the versions above. Input hashes
 matched across runs. Each run measured 20 renders per combination after
 warmup. The ranges show how much results varied between runs.

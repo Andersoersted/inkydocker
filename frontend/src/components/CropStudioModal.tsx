@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import Cropper, { type Area } from 'react-easy-crop'
 import { Calendar, Check, Heart, RefreshCw, Send, Sparkles, X } from 'lucide-react'
-import { api, type ContentItem, type Device } from '../api/client'
+import { api, type ContentItem, type CropConfig, type Device } from '../api/client'
 import { DeliveryStatus } from './DeliveryStatus'
 
 interface CropStudioModalProps {
@@ -37,6 +37,10 @@ export function CropStudioModal({
   const [crop, setCrop] = useState({ x: 0, y: 0 })
   const [zoom, setZoom] = useState(1)
   const [croppedPixels, setCroppedPixels] = useState<Area | null>(null)
+  const [profile, setProfile] = useState<CropConfig['photo_profile']>('enhanced')
+  const [previewing, setPreviewing] = useState(false)
+  const [preview, setPreview] = useState<string>()
+  const [previewError, setPreviewError] = useState(false)
 
   const [title, setTitle] = useState(item.title)
   const [draftTags, setDraftTags] = useState<string | null>(null)
@@ -56,11 +60,45 @@ export function CropStudioModal({
   const [adjusted, setAdjusted] = useState(false)
   const loading = loadedDevice !== deviceId
   const canSave = !busy && !loading && (fitMode === 'contain' || !!croppedPixels)
+  const inks = item.kind === 'photo' && activeDevice?.managed &&
+    activeDevice.capabilities.includes('ac073tc1a-png-v1')
+  // Keep the source coordinates until the user actually adjusts the frame.
+  const pixels = adjusted ? croppedPixels : initialPixels ?? croppedPixels
+  const cropSettings = {
+    device_id: deviceId, x: pixels?.x ?? 0, y: pixels?.y ?? 0,
+    width: pixels?.width ?? 0, height: pixels?.height ?? 0,
+    fit_mode: fitMode, background_color: bgColor, photo_profile: profile,
+  }
+  const [w, h] = (activeDevice?.resolution ?? '800x480').toLowerCase().split('x').map(Number)
+  const [targetW, targetH] = activeDevice?.orientation === 'portrait' ? [h, w] : [w, h]
+  const enlarge = fitMode === 'cover' && pixels && pixels.width > 0 && pixels.height > 0
+    ? Math.max(targetW / pixels.width, targetH / pixels.height) : 1
+  const draft = previewing && inks && !loading ? JSON.stringify(cropSettings) : null
+
+  useEffect(() => {
+    setPreview(undefined)
+    setPreviewError(false)
+    if (!draft || !deviceId) return
+    const controller = new AbortController()
+    let url: string | undefined
+    api.previewCrop(item.id, deviceId, draft, controller.signal).then(blob => {
+      if (controller.signal.aborted) return
+      url = URL.createObjectURL(blob)
+      setPreview(url)
+    }).catch(() => {
+      if (!controller.signal.aborted) setPreviewError(true)
+    })
+    return () => {
+      controller.abort()
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [deviceId, draft, item.id])
 
   useEffect(() => {
     if (!deviceId) return
     let cancelled = false
     setLoadedDevice(null)
+    setPreviewing(false)
     setError(null)
     setToast(null)
     api.getCrop(item.id, deviceId).then(({ crop: saved }) => {
@@ -74,6 +112,7 @@ export function CropStudioModal({
       setCrop({ x: 0, y: 0 })
       setZoom(1)
       setFitMode(saved?.fit_mode ?? 'cover')
+      setProfile(saved?.photo_profile ?? 'enhanced')
       setBgColor(saved?.background_color || '#ffffff')
       setLoadedDevice(deviceId)
     }).catch(() => {
@@ -91,18 +130,7 @@ export function CropStudioModal({
       favorite,
     })
     if (deviceId) {
-      // Reopening a saved crop can round coordinates in the browser. Preserve
-      // the original source pixels until the user actually adjusts the frame.
-      const pixels = adjusted ? croppedPixels : initialPixels ?? croppedPixels
-      await api.saveCrop(item.id, {
-        device_id: deviceId,
-        x: pixels?.x ?? 0,
-        y: pixels?.y ?? 0,
-        width: pixels?.width ?? 0,
-        height: pixels?.height ?? 0,
-        fit_mode: fitMode,
-        background_color: bgColor,
-      })
+      await api.saveCrop(item.id, cropSettings)
     }
     onUpdated(deviceId ?? undefined)
   }
@@ -252,11 +280,23 @@ export function CropStudioModal({
               </div>
             )}
 
+            {draft && (
+              <button type="button" aria-label="Return to crop" onClick={() => setPreviewing(false)}
+                className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-stone-950 p-4 text-sm text-white">
+                {preview ? (
+                  <>
+                    <img alt="Seven-colour ink preview" src={preview} className="min-h-0 max-w-full object-contain" />
+                    <span className="text-xs text-stone-300">Ink pattern · Actual colours depend on the light</span>
+                  </>
+                ) : previewError ? 'Preview unavailable. Tap to return.' : 'Preparing ink preview…'}
+              </button>
+            )}
             {!loading && fitMode === 'cover' && (
               <div className="flex items-center gap-4 border-t border-stone-800 bg-stone-950/90 px-5 py-3 text-xs text-slate-300">
                 <span>Zoom</span>
                 <input
                   aria-label="Crop zoom"
+                  disabled={!!draft}
                   type="range"
                   min={1}
                   max={3}
@@ -316,7 +356,7 @@ export function CropStudioModal({
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => setFitMode('cover')}
+                    onClick={() => { setPreviewing(false); setFitMode('cover') }}
                     className={`rounded-xl border px-3 py-2 text-xs font-medium ${
                       fitMode === 'cover'
                         ? 'border-action bg-action text-on-action'
@@ -327,7 +367,7 @@ export function CropStudioModal({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setFitMode('contain')}
+                    onClick={() => { setPreviewing(false); setFitMode('contain') }}
                     className={`rounded-xl border px-3 py-2 text-xs font-medium ${
                       fitMode === 'contain'
                         ? 'border-action bg-action text-on-action'
@@ -337,6 +377,12 @@ export function CropStudioModal({
                     Fit Whole Image
                   </button>
                 </div>
+                {!loading && enlarge > 1.005 && pixels && (
+                  <p role="status" className="mt-2 text-xs leading-5 text-amber-800 dark:text-amber-300">
+                    This {Math.round(pixels.width)} × {Math.round(pixels.height)} crop will be enlarged {Math.round((enlarge - 1) * 100)}% to fill {targetW} × {targetH}.
+                    {' '}{zoom > 1 ? 'Zoom out for more detail.' : 'Try a larger original or Fit Whole Image.'}
+                  </p>
+                )}
                 {fitMode === 'contain' && (
                   <div className="mt-2 flex items-center gap-2 text-xs text-stone-600">
                     <span>Matte background:</span>
@@ -355,6 +401,32 @@ export function CropStudioModal({
                 )}
               </div>
 
+              {inks && !loading && (
+                <fieldset className="border-t border-stone-200 pt-4">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-stone-600">Seven-colour photo</span>
+                    <button type="button" disabled={!canSave} aria-pressed={previewing}
+                      className="text-xs font-semibold text-action hover:underline disabled:opacity-50"
+                      onClick={() => setPreviewing(!previewing)}>
+                      {previewing ? 'Edit crop' : 'Preview inks'}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(['natural', 'enhanced', 'vivid'] as const).map(value => (
+                      <button key={value} type="button" aria-pressed={profile === value}
+                        onClick={() => setProfile(value)}
+                        className={`rounded-lg border py-2 text-xs font-medium ${profile === value
+                          ? 'border-action bg-tint text-action' : 'border-stone-200 text-stone-600 hover:bg-stone-50'}`}>
+                        {value[0].toUpperCase() + value.slice(1)}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-xs text-stone-500">
+                    {profile === 'natural' ? 'Original tones with no sharpening.' :
+                      profile === 'enhanced' ? 'Gentle contrast and sharper detail.' : 'Stronger colour and contrast.'}
+                  </p>
+                </fieldset>
+              )}
               <div className="border-t border-stone-200 pt-4">
                 <div className="mb-2 flex items-center justify-between">
                   <label className="text-xs font-medium text-stone-600">Title</label>

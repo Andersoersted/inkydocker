@@ -13,9 +13,10 @@ from backend.extensions import db
 from backend.models import Device, ImmichAlbum, ImmichAsset, PiLink, SendHistory
 from backend.services import pi_setup
 from backend.services.image_processing import image_to_jpeg_bytes, parse_resolution
+from backend.services.photo_frames import INDEXED_FORMAT, PNG, supports_inks
 from backend.services.time_helpers import utcnow
 
-MAX_JPEG = 8 * 1024 * 1024
+MAX_FRAME = 8 * 1024 * 1024
 log = logging.getLogger("inkydocker.delivery")
 
 
@@ -73,13 +74,16 @@ def _locked_link(device):
 
 
 def _geometry(device):
-    return f"{device.resolution}:{device.orientation}"
+    geometry = f"{device.resolution}:{device.orientation}"
+    return f"{geometry}:{INDEXED_FORMAT}" if supports_inks(device) else geometry
 
 
 def profile(link):
     d = link.device
     details = link.details or {}
     parts = ("v1", d.display_name, d.resolution, d.orientation, details.get("inky_version"), details.get("revision"))
+    if supports_inks(d):
+        parts += (INDEXED_FORMAT,)
     return hashlib.sha256(repr(parts).encode()).hexdigest()
 
 
@@ -122,14 +126,14 @@ class ManualOverride(Exception):
     """A manual send overtook a slow scheduled render on the same display."""
 
 
-def queue_frame(device, jpeg, title, content_id=None, *, immich_album_id=None, force=True, only_album=None,
+def queue_frame(device, frame, title, content_id=None, *, immich_album_id=None, force=True, only_album=None,
                 render_ms=None, scheduled_start=None):
-    if not 0 < len(jpeg) <= MAX_JPEG:
-        raise ValueError("Prepared JPEG exceeds the 8 MiB frame limit")
-    digest = hashlib.sha256(jpeg).hexdigest()
-    before = device.resolution, device.orientation
+    if not 0 < len(frame) <= MAX_FRAME:
+        raise ValueError("Prepared image exceeds the 8 MiB frame limit")
+    digest = hashlib.sha256(frame).hexdigest()
+    before = _geometry(device)
     link = _locked_link(device)
-    if (device.resolution, device.orientation) != before:
+    if _geometry(device) != before or (frame.startswith(PNG) and not supports_inks(device)):
         raise ValueError("Display settings changed during rendering. Send again.")
     if scheduled_start is not None:
         # Check under the queue lock, including manual jobs already confirmed.
@@ -147,7 +151,7 @@ def queue_frame(device, jpeg, title, content_id=None, *, immich_album_id=None, f
     record = SendHistory(
         content_id=content_id, device_id=device.id, status="queued", message=title[:500],
         immich_album_id=immich_album_id, delivery_id=secrets.token_hex(16),
-        digest=digest, jpeg=jpeg, byte_count=len(jpeg), force=force, profile=profile(link),
+        digest=digest, jpeg=frame, byte_count=len(frame), force=force, profile=profile(link),
         geometry=_geometry(device),
     )
     db.session.add(record)
@@ -156,7 +160,7 @@ def queue_frame(device, jpeg, title, content_id=None, *, immich_album_id=None, f
     link.delivery_status = "refreshing" if link.refreshing_id else "queued"
     delivery_id = record.delivery_id
     db.session.commit()
-    log.info("delivery=%s event=queued render_ms=%s bytes=%s", delivery_id, render_ms, len(jpeg))
+    log.info("delivery=%s event=queued render_ms=%s bytes=%s", delivery_id, render_ms, len(frame))
     return record
 
 
@@ -173,7 +177,7 @@ def work(link):
     if link.history_id and link.command_status != "accepted":
         item = db.session.get(SendHistory, link.history_id)
         if _valid(link, item):
-            # The JPEG is still usable after a driver or controller change
+            # The frame is still usable after a compatible driver change
             # with the same geometry. It must go through the panel again.
             current = profile(link)
             force = item.force or item.profile != current or not link.confirmed_sha256
@@ -207,14 +211,14 @@ def _pending(link, delivery_id):
 
 def dispatch(link, delivery_id):
     job = _pending(link, delivery_id)
-    jpeg = job.jpeg
+    frame = job.jpeg
     job.profile = profile(link)
     link.history_id = None
     link.refreshing_id = job.id
     link.delivery_status = job.status = "refreshing"
     db.session.commit()
     log.info("delivery=%s event=dispatched", delivery_id)
-    return jpeg
+    return frame
 
 
 def _confirmed(link, job, matched):

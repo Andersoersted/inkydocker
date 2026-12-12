@@ -35,6 +35,9 @@ def initialize_database() -> None:
         raise ValueError("AI_INITIAL_MODEL must be small, medium or large")
     inspector = inspect(db.engine)
     migrations = {
+        "crop_configs": {
+            "photo_profile": "VARCHAR(16) NOT NULL DEFAULT 'enhanced'",
+        },
         "devices": {
             "node_id": "VARCHAR(128)",
             "hostname": "VARCHAR(128)",

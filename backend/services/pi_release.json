@@ -1,12 +1,12 @@
 {
   "driver": "2.7.1",
   "files": {
-    "install.sh": "551e7f3b9a76f0bae8737fbf288335289f9ab5c2de507dea69d0cfea582b8d7e",
+    "install.sh": "256d51381fe8deaa3e6f93dd6625c5147cc12d56a9eec353071c8769dc5b91ba",
     "manager.py": "57cf9ba4393b9a4108e7b39349a7ae8586bb1b9aef95a9415a90f012444691ae",
-    "manifest.json": "ec90a85a31f5c9e315e8551d906b8b0a39b53716cda2132b52894ecd846d7c63",
-    "manifest.sig": "d01a932e578d91a9acd752541a8b069fa211be538c0b42f6d18b3b44b1c89aaf",
+    "manifest.json": "37a46709c743c50a355a24fbcf6a414c0e5a6a7aec8768aae66bd3ff83ef285e",
+    "manifest.sig": "511bd0cb0a8e91a9f84af6a7936558e6de31dd15128b66902f264261b8236b04",
     "release.pem": "6a88c27da11d73faf967fda54d48f1ef8399021f51338f0a72aab886f6b04211",
-    "rpiinky-arm64.tar.gz": "020ec7bc31b47adb8e5fc0bfa8946f9aac96e6692e53fa42d7b1fdef786a0593",
-    "rpiinky-armhf.tar.gz": "f2d66e358d35a8120785c17135206aacb13394c0814ee7cf54dd2be1a81c3be9"
+    "rpiinky-arm64.tar.gz": "b405bccf2eeaf2a9df2c9c34b4820272d5a092e43943cc2e0bdd391e99c01794",
+    "rpiinky-armhf.tar.gz": "53858171626cab8cd85aaec9efd0c88135af0eadea03b0c0eb81a64d69cd41f8"
   }
 }

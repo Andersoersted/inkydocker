@@ -89,6 +89,8 @@ async function run(browser) {
   const { history } = await (await page.request.get(url + '/api/v1/devices/1/history')).json()
   const receipt = history.find(row => row.delivery_id === queued.delivery_id)
   assert.equal(receipt?.status, 'success')
+  const confirmedFrame = await page.request.get(url + '/api/v1/devices/1/preview')
+  assert.equal(confirmedFrame.headers()['content-type'], 'image/png')
   const utc = value => Date.parse(/[Z+]/.test(value) ? value : value + 'Z')
   const confirmed = utc(receipt.completed_at)
   console.log(JSON.stringify({ delivery: queued.delivery_id, event: 'displayed', simulated_delay_ms: 1000,
@@ -185,6 +187,16 @@ async function run(browser) {
   await page.mouse.down()
   await page.mouse.move(x + 60, y, { steps: 8 })
   await page.mouse.up()
+  await page.getByText(/will be enlarged 100%/).waitFor()
+  await button('Vivid').click()
+  const draftRequest = page.waitForResponse(r => r.request().method() === 'POST' &&
+    new URL(r.url()).pathname === '/api/v1/content/1/preview')
+  await button('Preview inks').click()
+  const draft = await draftRequest
+  assert.equal(draft.headers()['content-type'], 'image/png')
+  await page.getByAltText('Seven-colour ink preview').evaluate(img => img.decode())
+  await snapshot('ink-preview')
+  await button('Edit crop').click()
   await snapshot('zoomed-crop')
   async function saveCrop() {
     await button('Save Only').click()
@@ -193,6 +205,9 @@ async function run(browser) {
     return (await saved.json()).crop
   }
   const crop = await saveCrop()
+  assert.equal(crop.photo_profile, 'vivid')
+  assert.deepEqual(await (await page.request.get(url + '/api/v1/content/1/preview?device_id=1')).body(),
+    await draft.body())
   assert.deepEqual([crop.width, crop.height, crop.y], [400, 240, 120])
   assert(crop.x > 0 && crop.x < 200)
   await button('Close crop studio').click()
@@ -204,6 +219,7 @@ async function run(browser) {
   await title('Landscape 0001').hover()
   await page.getByTitle('Crop & Edit').click()
   await label('200%').waitFor()
+  assert.equal(await button('Vivid').getAttribute('aria-pressed'), 'true')
   const reopened = await saveCrop()
   assert.deepEqual([reopened.x, reopened.y, reopened.width, reopened.height], [crop.x, 120, 400, 240])
 

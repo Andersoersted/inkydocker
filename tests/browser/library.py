@@ -112,6 +112,7 @@ def main(tmp):
             "INKY_STATE_DIR": str(tmp / "agent"), "INKY_HUB_URL": url, "INKY_INSECURE_LAN": "1",
             "INKY_PAIRING_TOKEN": token, "INKY_FAKE_MODE_FILE": str(mode), "INKY_FAKE_DELAY": "1",
             "INKY_FAKE_LOG": str(tmp / "refreshes"),
+            "INKY_FAKE_INDEXED": "1",
         })
         stack.callback(stop, agent)
         for _ in range(150):

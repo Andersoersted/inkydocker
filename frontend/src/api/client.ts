@@ -114,6 +114,7 @@ export interface CropConfig {
   height: number
   fit_mode: 'cover' | 'contain'
   background_color: string
+  photo_profile: 'natural' | 'enhanced' | 'vivid'
 }
 
 export interface ScheduleRule {
@@ -346,7 +347,14 @@ export const api = {
 
   // Content
   previewUrl: (id: number, device: Device, version: number) =>
-    `/api/v1/content/${id}/preview?device_id=${device.id}&v=${version}-${encodeURIComponent(device.resolution)}-${device.orientation}`,
+    `/api/v1/content/${id}/preview?device_id=${device.id}&v=${version}-${encodeURIComponent(device.resolution)}-${device.orientation}-${device.capabilities.includes('ac073tc1a-png-v1') ? 'ink' : 'rgb'}`,
+  previewCrop: async (id: number, deviceId: number, body: string, signal: AbortSignal) => {
+    const response = await fetch(`/api/v1/content/${id}/preview?device_id=${deviceId}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal,
+    })
+    if (!response.ok) throw new Error('Could not render the ink preview.')
+    return response.blob()
+  },
   getContent: (id: number) => request<{ item: ContentItem }>(`/api/v1/content/${id}`),
   listContent: (params: { kind: string; q: string; favorite: boolean; album: string;
       page: number; perPage: number }, signal: AbortSignal) => {

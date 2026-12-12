@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import uuid
 from io import BytesIO
@@ -22,12 +23,13 @@ from backend.services.display_pipeline import (
     send_content_to_device,
 )
 from backend.services.image_processing import (
-    CONVERT_TO_JPEG_EXTENSIONS,
     allowed_upload,
     auto_orient_image,
     create_thumbnail,
+    display_rgb,
     save_thumbnail,
 )
+from backend.services.photo_frames import DEFAULT_PROFILE, PROFILES, frame_mime, remove_frames
 from backend.services.path_helpers import safe_file_path, thumb_path_for
 from backend.services.providers import WIDGET_TYPES, capture_webpage_screenshot, render_widget
 from backend.services.time_helpers import utcnow
@@ -126,10 +128,12 @@ def upload_photos():
                 raw_img.load()
                 oriented = auto_orient_image(raw_img)
                 w, h = oriented.size
-                if ext in CONVERT_TO_JPEG_EXTENSIONS or raw_img.getexif().get(274, 1) != 1:
-                    filename = f"{unique_prefix}_{base}.jpg"
+                if ext not in ("heic", "heif") and raw_img.getexif().get(274, 1) != 1:
+                    # Preserve the existing upright upload contract without
+                    # introducing another lossy encode before the final resize.
+                    filename = f"{unique_prefix}_{base}.png"
                     filepath = os.path.join(media_folder, filename)
-                    oriented.convert("RGB").save(filepath, format="JPEG", quality=94)
+                    display_rgb(oriented).save(filepath, format="PNG")
                 else:
                     filename = f"{unique_prefix}_{orig_name}"
                     filepath = os.path.join(media_folder, filename)
@@ -275,6 +279,8 @@ def delete_content(content_id: int):
 
     media_path = safe_file_path(current_app.config["MEDIA_FOLDER"], item.filename)
     thumb_path = _thumb_path_for(item.filename)
+    if media_path:
+        remove_frames(media_path)
     for path in (media_path, thumb_path):
         if path and os.path.exists(path):
             try:
@@ -324,6 +330,20 @@ def tag_content(content_id: int):
         return jsonify({"error": str(exc)}), 500
 
 
+def _crop_values(data, default_profile=DEFAULT_PROFILE):
+    fit_mode = str(data.get("fit_mode") or "cover").strip().lower()
+    if fit_mode not in ("cover", "contain"):
+        raise ValueError("fit_mode must be 'cover' or 'contain'")
+    profile = data.get("photo_profile", default_profile)
+    if profile not in PROFILES:
+        raise ValueError("Unknown photo profile")
+    values = {k: float(data.get(k, 0)) for k in ("x", "y", "width", "height")}
+    if not all(math.isfinite(v) and v >= 0 for v in values.values()):
+        raise ValueError("Invalid crop dimensions")
+    return dict(**values, fit_mode=fit_mode, photo_profile=profile,
+                background_color=str(data.get("background_color") or "#ffffff"))
+
+
 @content_bp.route("/api/v1/content/<int:content_id>/crop", methods=["GET", "PUT"])
 def content_crop(content_id: int):
     item = db.session.get(ContentItem, content_id)
@@ -340,29 +360,25 @@ def content_crop(content_id: int):
     if device_id is not None:
         device_id = int(device_id)
 
-    fit_mode = (data.get("fit_mode") or "cover").strip().lower()
-    if fit_mode not in ("cover", "contain"):
-        return jsonify({"error": "fit_mode must be 'cover' or 'contain'"}), 400
-
     crop = db.session.scalars(
         db.select(CropConfig).filter_by(content_id=content_id, device_id=device_id)
     ).first()
+    try:
+        values = _crop_values(data, crop.photo_profile if crop else DEFAULT_PROFILE)
+    except (TypeError, ValueError, OverflowError) as exc:
+        return jsonify(error=str(exc)), 400
     if not crop:
         crop = CropConfig(content_id=content_id, device_id=device_id)
         db.session.add(crop)
 
-    crop.x = float(data.get("x", 0))
-    crop.y = float(data.get("y", 0))
-    crop.width = float(data.get("width", 0))
-    crop.height = float(data.get("height", 0))
-    crop.fit_mode = fit_mode
-    crop.background_color = str(data.get("background_color") or "#ffffff")
+    for key, value in values.items():
+        setattr(crop, key, value)
     crop.updated_at = utcnow()
     db.session.commit()
     return jsonify({"crop": crop.to_dict()}), 200
 
 
-@content_bp.route("/api/v1/content/<int:content_id>/preview", methods=["GET"])
+@content_bp.route("/api/v1/content/<int:content_id>/preview", methods=["GET", "POST"])
 def preview_content(content_id: int):
     item = db.session.get(ContentItem, content_id)
     if not item:
@@ -376,9 +392,18 @@ def preview_content(content_id: int):
     if not device:
         device = Device(friendly_name="Default", address="localhost", resolution="800x480", orientation="landscape")
 
+    draft = None
+    if request.method == "POST":
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not device_id or device.id != device_id:
+            return jsonify(error="Select a display and crop"), 400
+        try:
+            draft = _crop_values(data)
+        except (TypeError, ValueError, OverflowError) as exc:
+            return jsonify(error=str(exc)), 400
     try:
-        jpeg_bytes = render_preview_bytes(item, device)
-        return send_file(BytesIO(jpeg_bytes), mimetype="image/jpeg")
+        frame = render_preview_bytes(item, device, draft)
+        return current_app.response_class(frame, mimetype=frame_mime(frame), headers={"Cache-Control": "no-store"})
     except Exception as exc:
         return jsonify({"error": str(exc)}), 500
 
@@ -421,7 +446,7 @@ def serve_media(filename: str):
     if request.args.get("view") == "1" and not filename.endswith((".jpg", ".png", ".webp", ".gif")):
         with Image.open(filepath) as source:
             data = BytesIO()
-            auto_orient_image(source).convert("RGB").save(data, format="JPEG", quality=95)
+            display_rgb(auto_orient_image(source)).save(data, format="JPEG", quality=95, subsampling=0)
             data.seek(0)
             return send_file(data, mimetype="image/jpeg")
     return send_from_directory(media_folder, filename)

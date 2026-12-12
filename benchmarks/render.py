@@ -70,7 +70,7 @@ def vips_render(path):
     crop = src.crop(0, 300, 4000, 2400)
     # Disable the preliminary box shrink so all three apply Lanczos3 directly.
     output = crop.resize(0.2, kernel="lanczos3", gap=0)
-    return output.jpegsave_buffer(Q=95, subsample_mode="on", strip=True)
+    return output.jpegsave_buffer(Q=95, subsample_mode="off", strip=True)
 
 
 def python_worker(engine, source, output, iterations):
@@ -130,10 +130,10 @@ def measure(engine, source, rust, samples, reference):
         if (image.format, image.size, JpegImagePlugin.get_sampling(image)) != (
             "JPEG",
             (800, 480),
-            2,
+            0,
         ):
             raise ValueError(
-                f"{engine} did not return 800x480 JPEG with 4:2:0 sampling"
+                f"{engine} did not return 800x480 JPEG with 4:4:4 sampling"
             )
         diff = ImageStat.Stat(ImageChops.difference(reference, image.convert("RGB")))
     mse = statistics.mean(value**2 for value in diff.rms)

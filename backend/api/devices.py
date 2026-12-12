@@ -25,7 +25,8 @@ from backend.services.device_client import (
     set_device_orientation_remote,
     trigger_node_action,
 )
-from backend.services.image_processing import image_to_jpeg_bytes, prepare_image_for_device
+from backend.services.image_processing import prepare_image_for_device
+from backend.services.photo_frames import encode_frame, frame_mime, supports_inks
 from backend.services.node_discovery import discovery_registry, scan_mdns, scan_subnet
 from backend.services.time_helpers import utcnow
 
@@ -618,7 +619,8 @@ def node_preview(device_id: int):
     if device.pi_link:
         if not device.pi_link.preview:
             return jsonify(error="No photo confirmed yet"), 404
-        return Response(device.pi_link.preview, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+        frame = device.pi_link.preview
+        return Response(frame, mimetype=frame_mime(frame), headers={"Cache-Control": "no-store"})
     try:
         img_bytes, content_type = fetch_node_preview(
             device.address, timeout=10.0, api_token=device.api_token
@@ -699,13 +701,13 @@ def quick_upload_to_node(device_id: int):
             crop_info=None,
             rotate_for_hardware=True,
         )
-        jpeg_bytes = image_to_jpeg_bytes(final_img, quality=95)
+        frame = encode_frame(final_img, bool(device.pi_link and supports_inks(device)))
         if device.pi_link:
-            job = managed_pi.queue_frame(device, jpeg_bytes, file.filename)
+            job = managed_pi.queue_frame(device, frame, file.filename)
             return jsonify(status="queued", device=device.to_dict(), delivery_id=job.delivery_id)
         send_image_to_device(
             device.address,
-            jpeg_bytes,
+            frame,
             file.filename,
             extra_data={"source": "direct_upload", "title": file.filename},
             api_token=device.api_token,

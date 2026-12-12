@@ -2,16 +2,36 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from collections import OrderedDict
 from io import BytesIO
 from threading import Lock
 from typing import Any
 
-from PIL import Image, ImageColor, ImageOps
+from PIL import Image, ImageCms, ImageColor, ImageOps
 
 ALLOWED_UPLOAD_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp", "heic", "heif"}
-CONVERT_TO_JPEG_EXTENSIONS = {"heic", "heif"}
+
+
+def display_rgb(img: Image.Image, background=(255, 255, 255)) -> Image.Image:
+    """Convert embedded RGB profiles (including Display P3) before dropping metadata."""
+    rgb = img.convert("RGB")
+    icc = img.info.get("icc_profile")
+    if icc:
+        try:
+            src = ImageCms.getOpenProfile(BytesIO(icc))
+            rgb = ImageCms.profileToProfile(
+                img if img.mode in ("CMYK", "LAB", "L") else rgb, src,
+                ImageCms.createProfile("sRGB"), outputMode="RGB",
+            )
+        except (ImageCms.PyCMSError, OSError, TypeError, ValueError):
+            logging.getLogger(__name__).warning("Unreadable colour profile, using RGB fallback")
+    if "A" in img.getbands() or "transparency" in img.info:
+        alpha = img.convert("RGBA").getchannel("A")
+        rgb = Image.composite(rgb, Image.new("RGB", img.size, background), alpha)
+    rgb.info.clear()
+    return rgb
 
 
 def allowed_upload(filename: str) -> bool:
@@ -86,7 +106,7 @@ def prepare_image_for_device(
     bg_color = _parse_bg_color(crop_info.get("background_color") if crop_info else None)
 
     with Image.open(image_path) as raw_img:
-        orig_img = auto_orient_image(raw_img).convert("RGB")
+        orig_img = display_rgb(auto_orient_image(raw_img), bg_color)
         orig_w, orig_h = orig_img.size
 
         if fit_mode == "contain":
@@ -118,7 +138,13 @@ def prepare_image_for_device(
                     top = max(0, min(int(round(y)), orig_h - 1))
                     right = max(left + 1, min(int(round(x + w)), orig_w))
                     bottom = max(top + 1, min(int(round(y + h)), orig_h))
-                    crop_box = (left, top, right, bottom)
+                    # A previously saved crop can predate an orientation change.
+                    # Preserve its centre without stretching the image.
+                    if abs((right - left) - (bottom - top) * target_ratio) > max(2, 2 * target_ratio):
+                        box = compute_centered_crop_box(right - left, bottom - top, target_ratio)
+                        crop_box = (left + box[0], top + box[1], left + box[2], top + box[3])
+                    else:
+                        crop_box = (left, top, right, bottom)
 
             if crop_box is None:
                 crop_box = compute_centered_crop_box(orig_w, orig_h, target_ratio)
@@ -127,10 +153,7 @@ def prepare_image_for_device(
             rendered = cropped.resize((target_width, target_height), Image.Resampling.LANCZOS)
 
         if is_portrait and rotate_for_hardware:
-            final_img = rendered.rotate(-90, expand=True)
-            if final_img.size != (dev_width, dev_height):
-                final_img = final_img.resize((dev_width, dev_height), Image.Resampling.LANCZOS)
-            return final_img
+            return rendered.transpose(Image.Transpose.ROTATE_270)
 
         return rendered
 
@@ -155,7 +178,7 @@ def image_to_jpeg_bytes(img: Image.Image, quality: int = 94) -> bytes:
     buf = BytesIO()
     if img.mode != "RGB":
         img = img.convert("RGB")
-    img.save(buf, format="JPEG", quality=quality)
+    img.save(buf, format="JPEG", quality=quality, subsampling=0)
     return buf.getvalue()
 
 

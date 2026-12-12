@@ -15,7 +15,11 @@ from backend.services.device_client import DeviceCommunicationError, send_image_
 from backend.services.image_processing import (
     create_thumbnail,
     parse_resolution,
+    prepare_image_for_device,
     prepare_jpeg_for_device,
+)
+from backend.services.photo_frames import (
+    DEFAULT_PROFILE, cached_photo, encode_frame, supports_inks, upright_preview,
 )
 from backend.services.path_helpers import thumb_path_for
 from backend.services.providers import capture_webpage_screenshot, render_widget
@@ -72,18 +76,28 @@ def refresh_content_item(item: ContentItem, target_size: tuple[int, int] = (800,
     return item
 
 
-def render_preview_bytes(item: ContentItem, device: Device) -> bytes:
-    """Render an upright JPEG preview of how item will appear on device."""
+def _render_frame(item: ContentItem, device: Device, draft: dict | None = None) -> bytes:
+    """Render once in hardware coordinates. Unsaved studio edits never fill the cache."""
     media_path = os.path.join(current_app.config["MEDIA_FOLDER"], item.filename)
-    crop_info = get_crop_for_device(item.id, device.id)
-    return prepare_jpeg_for_device(
-        media_path,
-        resolution=device.resolution,
-        orientation=device.orientation,
-        crop_info=crop_info,
-        rotate_for_hardware=False,
-        quality=90,
-    )
+    crop = draft if draft is not None else get_crop_for_device(item.id, device.id)
+    indexed = bool(item.kind == "photo" and device.pi_link and supports_inks(device))
+
+    def render():
+        if indexed:
+            rgb = prepare_image_for_device(media_path, device.resolution, device.orientation, crop)
+            return encode_frame(rgb, True, (crop or {}).get("photo_profile", DEFAULT_PROFILE))
+        return prepare_jpeg_for_device(
+            media_path, resolution=device.resolution, orientation=device.orientation,
+            crop_info=crop, rotate_for_hardware=True, quality=95,
+        )
+
+    if item.kind == "photo" and draft is None:
+        return cached_photo(media_path, device, crop, indexed, render)
+    return render()
+
+
+def render_preview_bytes(item: ContentItem, device: Device, draft: dict | None = None) -> bytes:
+    return upright_preview(_render_frame(item, device, draft), device.orientation)
 
 
 def send_content_to_device(
@@ -113,15 +127,7 @@ def send_content_to_device(
     if not os.path.exists(media_path):
         raise FileNotFoundError(f"Media file not found: {item.filename}")
 
-    crop_info = get_crop_for_device(item.id, device.id)
-    image_bytes = prepare_jpeg_for_device(
-        media_path,
-        resolution=device.resolution,
-        orientation=device.orientation,
-        crop_info=crop_info,
-        rotate_for_hardware=True,
-        quality=95,
-    )
+    image_bytes = _render_frame(item, device)
 
     if device.pi_link:
         return queue_frame(
@@ -137,7 +143,7 @@ def send_content_to_device(
         send_image_to_device(
             device.address,
             image_bytes,
-            os.path.splitext(item.filename)[0] + ".jpg" if item.immich_asset_id else item.filename,
+            os.path.splitext(item.filename)[0] + ".jpg",
             **send_kwargs,
         )
     except DeviceCommunicationError as exc:

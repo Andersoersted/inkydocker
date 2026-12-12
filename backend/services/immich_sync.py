@@ -24,6 +24,7 @@ from backend.services.immich_client import (
     save_original,
 )
 from backend.services.path_helpers import safe_file_path, thumb_path_for
+from backend.services.photo_frames import remove_frames
 from backend.services.time_helpers import utcnow
 
 logger = logging.getLogger("inkydocker.immich")
@@ -94,6 +95,8 @@ def _delete_content_if_unused(content_id: int) -> None:
 
     media_path = safe_file_path(current_app.config["MEDIA_FOLDER"], item.filename)
     thumb_path = thumb_path_for(current_app.config["THUMBNAIL_FOLDER"], item.filename)
+    if media_path:
+        remove_frames(media_path)
     for path in (media_path, thumb_path):
         if path and os.path.exists(path):
             try:
@@ -238,8 +241,18 @@ def _sync_album_contents(
                     db.session.add(item)
                     db.session.flush()
                     newly_created_ids.append(item.id)
-                elif item.filename != filename:
-                    replaced_files.append((item.filename, filename))
+                else:
+                    if item.filename != filename:
+                        replaced_files.append((item.filename, filename))
+                    # A preview upgraded to an original has a new pixel grid.
+                    # Retain the framing as a fraction of the upright source.
+                    if item.width and item.height and (item.width, item.height) != (width, height):
+                        for crop in item.crops:
+                            crop.x *= width / item.width
+                            crop.width *= width / item.width
+                            crop.y *= height / item.height
+                            crop.height *= height / item.height
+                    remove_frames(os.path.join(media_folder, item.filename))
                 item.filename = filename
                 item.width, item.height = width, height
                 item.file_size = os.path.getsize(dest)
