@@ -45,6 +45,8 @@ Uploads wait in the background while the model loads. If preparation fails, chec
 
 After upgrading from OpenCLIP, rebuild once with `docker compose up --build -d` to install ONNX Runtime. Subsequent model switches happen in Settings.
 
+To activate a model on first install or when upgrading from OpenCLIP, set `AI_INITIAL_MODEL=medium`, `INSTALL_AI=true`, `START_TAGGER_WORKER=true` and `AUTO_TAG_ON_UPLOAD=true`. On later restarts the hub prepares the choice saved in Settings if tagging is enabled. It never queues the existing library automatically. Before adding columns to an existing SQLite database the hub saves a verified copy under `/app/data/backups`. Keep that directory private because backups include connection settings.
+
 ### Optional: Skip AI Tagging Dependencies (Smaller/Faster Build)
 ```bash
 INSTALL_AI=false docker compose up --build -d

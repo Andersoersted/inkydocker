@@ -11,6 +11,7 @@ from flask import Flask, jsonify, send_from_directory
 from backend.api import content_bp, devices_bp, immich_bp, schedules_bp, settings_bp
 from backend.config import Config
 from backend.extensions import db
+from backend.schema import initialize_database
 from backend.services.ai_tagger import BackgroundTaggingQueue
 from backend.services.scheduler_service import scheduler_manager
 
@@ -49,7 +50,7 @@ def create_app(
     app.register_blueprint(immich_bp)
 
     with app.app_context():
-        db.create_all()
+        initialize_database()
         app.extensions["tagging_queue"] = BackgroundTaggingQueue(app)
 
     scheduler_manager.init_app(app)

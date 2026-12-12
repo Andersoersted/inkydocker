@@ -113,3 +113,25 @@ def test_repeating_calendar_preview_is_bounded(client, sample_device):
     assert len(runs) == 7
     assert runs[0].startswith("2028-01-31T17:15:00")
     assert runs[1].startswith("2028-02-01T00:00:00")
+
+
+def test_temporary_offline_display_retains_next_rotation(client, app, sample_device, monkeypatch):
+    from backend.services import scheduler_service
+
+    clock = now_local()
+    monkeypatch.setattr(scheduler_service, "now_local", lambda: clock)
+    client.post("/api/v1/content/upload", data={"file": (make_image_bytes(), "a.jpg")})
+    client.post("/api/v1/schedules", json={
+        "device_id": sample_device, "rule_type": "playlist",
+        "interval_minutes": 120, "next_run_at": clock.isoformat(),
+    })
+    send = MagicMock(side_effect=RuntimeError("offline"))
+    monkeypatch.setattr(scheduler_service, "send_content_to_device", send)
+    assert run_due_schedules(app) == 1
+    clock += timedelta(minutes=10)
+    assert run_due_schedules(app) == 1
+    clock += timedelta(minutes=6)
+    assert run_due_schedules(app) == 0
+    rule = client.get("/api/v1/schedules").get_json()["schedules"][0]
+    assert rule["enabled"] and rule["next_run_at"] == (clock + timedelta(minutes=104)).isoformat()
+    assert send.call_count == 2

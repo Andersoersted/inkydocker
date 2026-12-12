@@ -107,23 +107,22 @@ def upload_photos():
         orig_name = secure_filename(file.filename)
         base, ext_with_dot = os.path.splitext(orig_name)
         ext = ext_with_dot.lstrip(".").lower()
-        unique_prefix = uuid.uuid4().hex[:8]
+        unique_prefix = uuid.uuid4().hex
 
         try:
-            if ext in CONVERT_TO_JPEG_EXTENSIONS:
-                filename = f"{unique_prefix}_{base}.jpg"
-                filepath = os.path.join(media_folder, filename)
-                with Image.open(file.stream) as raw_img:
-                    img = auto_orient_image(raw_img).convert("RGB")
-                    img.save(filepath, format="JPEG", quality=94)
-                    w, h = img.size
-            else:
-                filename = f"{unique_prefix}_{orig_name}"
-                filepath = os.path.join(media_folder, filename)
-                file.save(filepath)
-                with Image.open(filepath) as raw_img:
-                    oriented = auto_orient_image(raw_img)
-                    w, h = oriented.size
+            with Image.open(file.stream) as raw_img:
+                raw_img.load()
+                oriented = auto_orient_image(raw_img)
+                w, h = oriented.size
+                if ext in CONVERT_TO_JPEG_EXTENSIONS or raw_img.getexif().get(274, 1) != 1:
+                    filename = f"{unique_prefix}_{base}.jpg"
+                    filepath = os.path.join(media_folder, filename)
+                    oriented.convert("RGB").save(filepath, format="JPEG", quality=94)
+                else:
+                    filename = f"{unique_prefix}_{orig_name}"
+                    filepath = os.path.join(media_folder, filename)
+                    file.stream.seek(0)
+                    file.save(filepath)
 
             create_thumbnail(filepath, _thumb_path_for(filename))
             item = ContentItem(

@@ -20,6 +20,8 @@ services:
       - TZ=${TZ:-Europe/Copenhagen}
       - SECRET_KEY=${SECRET_KEY:-change-me-in-production}
       - USE_GPU=${USE_GPU:-false}
+      - AI_INITIAL_MODEL=${AI_INITIAL_MODEL:-}
+      - START_TAGGER_WORKER=${START_TAGGER_WORKER:-true}
       - AUTO_TAG_ON_UPLOAD=${AUTO_TAG_ON_UPLOAD:-true}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:5001/health"]

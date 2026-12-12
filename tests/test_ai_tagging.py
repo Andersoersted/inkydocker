@@ -245,3 +245,46 @@ def test_switch_during_inference_discards_old_result(client, worker, monkeypatch
     tags = client.get(f"/api/v1/content/{photo}").get_json()["item"]["tags"]
     assert tags[:3] == ["immich:Trip", "dog", "beach"]
     assert "old" not in tags
+
+
+def test_upgrade_backs_up_sqlite_and_only_seeds_model_once(app, client, sample_device, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+    from sqlalchemy import text
+    from backend.app import create_app
+
+    photo = _upload(client)
+    client.patch(f"/api/v1/content/{photo}", json={"tags": ["immich:Trip", "Tom"]})
+    client.patch(SETTINGS, json={"ai_enabled": False, "ai_model": "small"})
+    with app.app_context():
+        for table, names in {
+            "content_items": ["ai_tags"],
+            "app_settings": ["immich_url", "immich_api_key", "immich_download_quality",
+                             "immich_sync_interval_minutes"],
+            "schedule_rules": ["monthly_day"],
+        }.items():
+            for name in names:
+                db.session.execute(text(f"ALTER TABLE {table} DROP COLUMN {name}"))
+        db.session.commit()
+    requested = []
+    monkeypatch.setattr(ai_tagger, "is_ai_available", lambda: True)
+    monkeypatch.setattr(ai_tagger, "prepare_model", lambda name, *_: requested.append(name) or Classifier())
+    config = dict(app.config, AI_INITIAL_MODEL="medium", START_TAGGER_WORKER=True, AUTO_TAG_ON_UPLOAD=True)
+    upgraded = create_app(config_overrides=config).test_client()
+    _wait(upgraded, model_state="ready", model_id="medium", processed=0)
+    assert requested == ["medium"]
+    data = upgraded.get(SETTINGS).get_json()["settings"]
+    assert data["ai_enabled"] and data["immich_sync_interval_minutes"] == 60
+    assert upgraded.get("/api/v1/devices").get_json()["devices"][0]["id"] == sample_device
+    assert upgraded.get(f"/api/v1/content/{photo}").get_json()["item"]["tags"] == ["immich:Trip", "Tom"]
+    _upload(upgraded)
+    _wait(upgraded, processed=1)
+    upgraded.patch(SETTINGS, json={"ai_enabled": False, "ai_model": "large"})
+    restarted = create_app(config_overrides=config).test_client()
+    data = restarted.get(SETTINGS).get_json()["settings"]
+    assert data["ai_model"] == "large" and not data["ai_enabled"]
+    assert requested == ["medium"]
+    backup, = (Path(app.config["DATA_FOLDER"]) / "backups").glob("*.sqlite")
+    with closing(sqlite3.connect(backup)) as conn:
+        assert conn.execute("SELECT ai_model FROM app_settings").fetchone() == ("small",)
+        assert conn.execute("SELECT tags FROM content_items").fetchone() == ("immich:Trip, Tom",)

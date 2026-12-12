@@ -110,3 +110,24 @@ def test_create_webpage_and_smart_widget(client, monkeypatch):
     # Refresh widget
     ref = client.post(f"/api/v1/content/{widget['id']}/refresh")
     assert ref.status_code == 200
+
+
+def test_upload_rejects_bad_images_and_normalizes_exif(client, app):
+    from io import BytesIO
+    from pathlib import Path
+    from PIL import Image
+
+    media = Path(app.config["MEDIA_FOLDER"])
+    bad = client.post("/api/v1/content/upload", data={"file": (BytesIO(b"bad"), "bad.jpg")})
+    assert bad.status_code == 400
+    assert not list(media.glob("*.jpg"))
+    raw = BytesIO()
+    exif = Image.Exif()
+    exif[274] = 6
+    Image.new("RGB", (380, 240)).save(raw, "JPEG", exif=exif)
+    raw.seek(0)
+    response = client.post("/api/v1/content/upload", data={"file": (raw, "portrait.jpg")})
+    filename = response.get_json()["items"][0]["filename"]
+    with Image.open(media / filename) as stored:
+        assert stored.size == (240, 380)
+        assert stored.getexif().get(274, 1) == 1

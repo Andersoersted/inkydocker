@@ -30,6 +30,7 @@ class Config:
 
     TZ = os.environ.get("TZ", "Europe/Copenhagen")
     USE_GPU = os.environ.get("USE_GPU", "false").lower() == "true"
+    AI_INITIAL_MODEL = os.environ.get("AI_INITIAL_MODEL", "").strip().lower()
     AUTO_TAG_ON_UPLOAD = os.environ.get("AUTO_TAG_ON_UPLOAD", "true").lower() == "true"
     START_SCHEDULER = os.environ.get("START_SCHEDULER", "true").lower() == "true"
     START_TAGGER_WORKER = os.environ.get("START_TAGGER_WORKER", "true").lower() == "true"

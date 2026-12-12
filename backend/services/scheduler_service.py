@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -42,6 +42,27 @@ def _pick_next_playlist_item(rule: ScheduleRule) -> ContentItem | None:
     return items[0]
 
 
+def _advance_rule(rule: ScheduleRule, now: datetime) -> None:
+    try:
+        base = parse_iso_datetime(rule.next_run_at)
+    except ValueError:
+        base = now
+    if rule.rule_type == "monthly" and not rule.monthly_day:
+        rule.monthly_day = base.day
+    if rule.rule_type in ("interval", "playlist"):
+        step = timedelta(minutes=max(1, rule.interval_minutes or 60))
+        base += step * max(0, (now - base) // step)
+    while True:
+        upcoming = compute_next_run(base, rule.rule_type, rule.interval_minutes, rule.monthly_day)
+        if upcoming is None:
+            rule.enabled = False
+            break
+        if upcoming > now:
+            rule.next_run_at = upcoming.isoformat()
+            break
+        base = upcoming
+
+
 def execute_schedule_rule(rule: ScheduleRule) -> dict:
     """Execute a single ScheduleRule and advance its next_run_at timestamp."""
     device = db.session.get(Device, rule.device_id)
@@ -75,24 +96,7 @@ def execute_schedule_rule(rule: ScheduleRule) -> dict:
         if rule.rule_type == "playlist":
             rule.last_playlist_content_id = item.id
 
-        try:
-            base_dt = parse_iso_datetime(rule.next_run_at)
-        except Exception:
-            base_dt = now
-
-        if rule.rule_type == "monthly" and not rule.monthly_day:
-            rule.monthly_day = base_dt.day
-        next_dt = compute_next_run(base_dt, rule.rule_type, rule.interval_minutes, rule.monthly_day)
-        if next_dt is None:
-            rule.enabled = False
-        else:
-            while next_dt <= now:
-                nxt = compute_next_run(next_dt, rule.rule_type, rule.interval_minutes, rule.monthly_day)
-                if nxt is None or nxt <= next_dt:
-                    break
-                next_dt = nxt
-            rule.next_run_at = next_dt.isoformat()
-
+        _advance_rule(rule, now)
         db.session.commit()
         return {"status": "success", "message": rule.last_message}
     except Exception as exc:
@@ -114,6 +118,13 @@ def run_due_schedules(app) -> int:
                 due_dt = parse_iso_datetime(rule.next_run_at)
             except Exception:
                 continue
+            if now - due_dt > timedelta(minutes=15) and rule.last_status == "error":
+                # A failed send must not retry forever or erase future occurrences.
+                previous = parse_iso_datetime(rule.last_run_at) if rule.last_run_at else None
+                if previous and previous >= due_dt:
+                    _advance_rule(rule, now)
+                    db.session.commit()
+                    continue
             if due_dt <= now:
                 execute_schedule_rule(rule)
                 executed += 1

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from importlib.util import find_spec
+from io import BytesIO
 from pathlib import Path
 
 import httpx
@@ -125,8 +126,15 @@ def prepare_model(model_id, cache_dir, use_gpu, report):
     if not report("loading", 1.0):
         return None
     if model_id == "small":
-        return SiglipTagger(folder, use_gpu)
-    return RamTagger(folder, model_id, use_gpu)
+        model = SiglipTagger(folder, use_gpu)
+    else:
+        model = RamTagger(folder, model_id, use_gpu)
+    # Verify the full inference path before declaring the model ready.
+    with BytesIO() as probe:
+        Image.new("RGB", (64, 64), "skyblue").save(probe, format="PNG")
+        probe.seek(0)
+        model.scores(probe)
+    return model
 
 
 def _session(path, use_gpu):
@@ -134,6 +142,9 @@ def _session(path, use_gpu):
 
     options = ort.SessionOptions()
     options.intra_op_num_threads = 4
+    # Return large temporary tensors between photos on memory-limited hubs.
+    options.enable_cpu_mem_arena = False
+    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
     providers = ["CPUExecutionProvider"]
     if use_gpu and "CUDAExecutionProvider" in ort.get_available_providers():
         ort.preload_dlls(directory="")

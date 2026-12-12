@@ -73,7 +73,13 @@ class BackgroundTaggingQueue:
         # A fresh install should not download the default while the user is
         # choosing a model. Reuse an existing selection on container restart.
         folder = model_folder(self._selected, self._cache)
-        if self._enabled and all((folder / f).is_file() for f in FILES[self._selected]):
+        cached = all((folder / f).is_file() for f in FILES[self._selected])
+        app.logger.info(
+            "AI tagging enabled=%s worker=%s runtime=%s automatic=%s model=%s",
+            self._enabled, self._worker_enabled, self._available,
+            app.config["AUTO_TAG_ON_UPLOAD"], self._selected,
+        )
+        if self._enabled and (cached or app.config.get("AI_INITIAL_MODEL")):
             self.configure(self._selected, True)
 
     def configure(self, model_id, enabled):
@@ -150,6 +156,7 @@ class BackgroundTaggingQueue:
             if generation == self._generation and model is not None:
                 self._state = "ready"
                 self._model = model
+                self._app.logger.info("Tagging model %s ready for inference", model_id)
                 self._progress = 1.0
 
     def tag_content_sync(self, content_id):
