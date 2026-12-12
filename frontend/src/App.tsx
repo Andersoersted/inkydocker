@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Calendar, Image as ImageIcon, Monitor, Settings } from 'lucide-react'
+import { CalendarDays, Images, Monitor, Settings2 } from 'lucide-react'
 import { api, type ContentItem, type LocalAlbum } from './api/client'
 import { useDashboardEvents } from './api/events'
 import { AddContentModal } from './components/AddContentModal'
@@ -12,16 +12,17 @@ import { SchedulePage } from './pages/SchedulePage'
 import { SettingsPage } from './pages/SettingsPage'
 
 type Page = 'library' | 'schedule' | 'displays' | 'settings'
+type ScheduleTarget = { deviceId?: number; item?: ContentItem; album?: LocalAlbum }
 
 export default function App() {
   const queryClient = useQueryClient()
   const live = useDashboardEvents()
-  const [page, setPage] = useState<Page>('library')
+  const [{ page, deviceId }, setRoute] = useState<{ page: Page; deviceId?: number }>({ page: 'library' })
   const [selectedDeviceId, setSelectedDeviceId] = useState<number | null>(null)
 
   const [showAddModal, setShowAddModal] = useState(false)
   const [cropItem, setCropItem] = useState<ContentItem | null>(null)
-  const [scheduleTarget, setScheduleTarget] = useState<ContentItem | LocalAlbum | null | undefined>(undefined)
+  const [scheduleTarget, setScheduleTarget] = useState<ScheduleTarget>()
 
   const devicesQuery = useQuery({
     queryKey: ['devices'],
@@ -58,6 +59,12 @@ export default function App() {
   const schedules = schedulesQuery.data ?? []
   const activeDeviceId = devices.some(d => d.id === selectedDeviceId) ? selectedDeviceId : devices[0]?.id ?? null
 
+  function navigate(page: Page, deviceId?: number) {
+    if (page === 'library' && deviceId) setSelectedDeviceId(deviceId)
+    setRoute({ page, deviceId })
+    window.scrollTo(0, 0)
+  }
+
   function invalidate(...topics: string[]) {
     for (const topic of topics) void queryClient.invalidateQueries({ queryKey: [topic] })
   }
@@ -65,39 +72,32 @@ export default function App() {
   return (
     <div className="min-h-screen bg-stone-50">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-stone-900 text-xs font-bold text-white">
-              ID
-            </div>
-            <span className="text-base font-semibold tracking-tight text-stone-900">
-              InkyDocker
-            </span>
+      <header className="sticky top-0 z-30 border-b border-stone-200 bg-surface">
+        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-2 py-2 sm:flex-row sm:px-6 sm:py-3.5">
+          <div className="flex items-center gap-2.5 text-xl font-bold tracking-[-.055em]">
+            <span className="ink-logo" aria-hidden="true"><i /><i /><i /></span>
+            InkyDocker
           </div>
 
-          <nav className="flex items-center gap-1">
+          <nav aria-label="Hub" className="flex w-full items-center gap-1 sm:w-auto">
             {(
               [
-                ['library', 'Library', ImageIcon],
-                ['schedule', 'Schedule', Calendar],
+                ['library', 'Library', Images],
+                ['schedule', 'Schedule', CalendarDays],
                 ['displays', 'Displays', Monitor],
-                ['settings', 'Settings', Settings],
+                ['settings', 'Settings', Settings2],
               ] as const
             ).map(([key, label, Icon]) => (
               <button
                 key={key}
                 aria-label={label}
                 type="button"
-                onClick={() => setPage(key)}
-                className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition ${
-                  page === key
-                    ? 'bg-stone-900 text-white'
-                    : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900'
-                }`}
+                aria-current={page === key ? 'page' : undefined}
+                onClick={() => navigate(key)}
+                className="flex min-h-11 flex-1 flex-col items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-semibold text-stone-600 transition hover:text-action aria-[current]:bg-tint aria-[current]:text-action sm:min-h-10 sm:flex-row sm:gap-2 sm:px-3.5 sm:text-sm"
               >
                 <Icon className="h-4 w-4" />
-                <span className="hidden sm:inline">{label}</span>
+                {label}
               </button>
             ))}
           </nav>
@@ -105,28 +105,36 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+      <main className="mx-auto max-w-7xl px-3 py-4 sm:px-6 sm:py-7">
         {page === 'library' && (
           <LibraryPage
+            key={deviceId ?? 'all'}
+            startInRoom={!!deviceId}
             devices={devices}
             selectedDeviceId={activeDeviceId}
             onSelectDevice={setSelectedDeviceId}
             onOpenAdd={() => setShowAddModal(true)}
             onOpenCrop={(item) => setCropItem(item)}
-            onRotateAlbum={setScheduleTarget}
-            onGoToDisplays={() => setPage('displays')}
+            onRotateAlbum={album => setScheduleTarget({ album })}
+            onGoToDisplays={() => navigate('displays')}
+            onGoToSchedule={id => navigate('schedule', id)}
             onRefreshAll={() => invalidate('immich-subscriptions', 'content', 'ai-status')}
           />
         )}
         {page === 'schedule' && (
           <SchedulePage
+            key={deviceId ?? 'all'}
+            devices={devices}
+            initialDeviceId={deviceId}
             schedules={schedules}
-            onOpenNew={() => setScheduleTarget(null)}
+            onOpenNew={id => setScheduleTarget({ deviceId: id })}
             onChanged={() => invalidate('schedules', 'devices')}
           />
         )}
         {page === 'displays' && (
-          <DisplaysPage devices={devices} onChanged={() => invalidate('devices')} />
+          <DisplaysPage devices={devices} onChanged={() => invalidate('devices')}
+            onChooseContent={id => navigate('library', id)}
+            onViewSchedule={id => navigate('schedule', id)} />
         )}
         {page === 'settings' && <SettingsPage aiStatus={aiStatus} />}
       </main>
@@ -145,24 +153,24 @@ export default function App() {
           devices={devices}
           initialDeviceId={activeDeviceId}
           onClose={() => setCropItem(null)}
-          onUpdated={() => invalidate('content', 'devices', 'ai-status')}
-          onSchedule={(item, deviceId) => {
-            setSelectedDeviceId(deviceId)
-            setScheduleTarget(item)
+          onUpdated={savedDeviceId => {
+            if (savedDeviceId) setSelectedDeviceId(savedDeviceId)
+            invalidate('content', 'devices', 'ai-status')
           }}
+          onSchedule={(item, deviceId) => setScheduleTarget({ item, deviceId })}
         />
       )}
 
       {scheduleTarget !== undefined && (
         <ScheduleModal
           devices={devices}
-          preselectedItem={scheduleTarget && 'kind' in scheduleTarget ? scheduleTarget : null}
-          preselectedAlbum={scheduleTarget && 'immich_album_id' in scheduleTarget ? scheduleTarget : undefined}
-          preselectedDeviceId={activeDeviceId}
+          preselectedItem={scheduleTarget.item}
+          preselectedAlbum={scheduleTarget.album}
+          preselectedDeviceId={scheduleTarget.deviceId ?? activeDeviceId}
           onClose={() => setScheduleTarget(undefined)}
           onCreated={() => {
             invalidate('schedules')
-            if (scheduleTarget && 'immich_album_id' in scheduleTarget) setPage('schedule')
+            if (scheduleTarget.album) navigate('schedule')
           }}
         />
       )}

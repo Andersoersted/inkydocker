@@ -11,12 +11,14 @@ import {
   Trash2,
 } from 'lucide-react'
 import { blockSummary, initialTiming, BlockTiming, timingPayload, type Timing } from '../components/BlockTiming'
-import { api, type ScheduleRule } from '../api/client'
+import { api, type Device, type ScheduleRule } from '../api/client'
 import { albumLabel, useImmichAlbums } from '../components/ImmichAlbums'
 
 interface SchedulePageProps {
+  devices: Device[]
+  initialDeviceId?: number
   schedules: ScheduleRule[]
-  onOpenNew: () => void
+  onOpenNew: (deviceId?: number) => void
   onChanged: () => void
 }
 
@@ -46,14 +48,14 @@ function ruleBadge(rule: ScheduleRule): string {
   return rule.rule_type.charAt(0).toUpperCase() + rule.rule_type.slice(1)
 }
 
-export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePageProps) {
+export function SchedulePage({ devices, schedules, initialDeviceId, onOpenNew, onChanged }: SchedulePageProps) {
   const { data: albums } = useImmichAlbums(schedules.some(rule => !!rule.immich_album_id))
   const albumSources = new Map(albums?.map(album => [
     album.immich_album_id,
     `${albumLabel(album, albums)} · ${album.asset_count} ${album.asset_count === 1 ? 'photo' : 'photos'}`,
   ]))
-  const [display, setDisplay] = useState('')
-  const displays = new Map(schedules.map(rule => [String(rule.device_id), rule.device_name]))
+  const [display, setDisplay] = useState(initialDeviceId?.toString() ?? '')
+  const displays = new Map(devices.map(device => [String(device.id), device.friendly_name]))
   const visible = displays.has(display) ? schedules.filter(r => String(r.device_id) === display) : schedules
   const [edit, setEdit] = useState<{ rule: ScheduleRule; timing: Timing } | null>(null)
   const [editError, setEditError] = useState('')
@@ -135,8 +137,8 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
         </div>
         <button
           type="button"
-          onClick={onOpenNew}
-          className="flex items-center gap-2 rounded-xl bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800"
+          onClick={() => onOpenNew(displays.has(display) ? Number(display) : undefined)}
+          className="flex items-center gap-2 rounded-xl bg-action px-4 py-2 text-sm font-medium text-on-action hover:bg-action-hover"
         >
           <Plus className="h-4 w-4" />
           New Schedule
@@ -144,18 +146,18 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
       </div>
 
       {toast && (
-        <div className="rounded-xl bg-stone-900 px-4 py-2.5 text-sm text-white">{toast}</div>
+        <div className="rounded-xl bg-action px-4 py-2.5 text-sm text-on-action">{toast}</div>
       )}
 
       {edit && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 p-4">
-          <form onSubmit={saveTiming} className="max-h-[92vh] w-full max-w-lg space-y-4 overflow-auto rounded-2xl bg-white p-6 shadow-2xl">
+          <form onSubmit={saveTiming} className="max-h-[92vh] w-full max-w-lg space-y-4 overflow-auto rounded-2xl bg-surface p-6 shadow-2xl">
             <h2 className="font-semibold">Edit timing · {edit.rule.name}</h2>
             <BlockTiming fixed={edit.rule.rule_type !== 'playlist'} repeat={edit.rule.rule_type !== 'daily'} value={edit.timing} onChange={timing => setEdit({ ...edit, timing })} />
             {editError && <p role="alert" className="text-sm text-red-700">{editError}</p>}
             <div className="flex justify-end gap-3 text-sm">
               <button type="button" onClick={() => setEdit(null)}>Cancel</button>
-              <button disabled={busyId !== null} className="rounded-xl bg-stone-900 px-4 py-2 text-white">Save timing</button>
+              <button disabled={busyId !== null} className="rounded-xl bg-action px-4 py-2 text-on-action">Save timing</button>
             </div>
           </form>
         </div>
@@ -163,14 +165,14 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
 
       {displays.size > 1 && (
         <select aria-label="Filter plan by display" value={display} onChange={e => setDisplay(e.target.value)}
-          className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-800">
+          className="rounded-xl border border-stone-200 bg-surface px-3 py-2 text-sm text-stone-800">
           <option value="">All displays</option>
           {[...displays].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>
       )}
 
       {/* 7-Day Visual Strip */}
-      <div className="rounded-2xl border border-stone-200 bg-white p-4">
+      <div className="rounded-2xl border border-stone-200 bg-surface p-4">
         <div className="mb-3 flex items-center gap-2 text-xs font-semibold tracking-wide text-stone-500 uppercase">
           <Calendar className="h-4 w-4" /> Next 7 days
         </div>
@@ -197,7 +199,7 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
               <div
                 key={day.toISOString()}
                 className={`min-h-[110px] rounded-xl border p-2.5 ${
-                  isToday ? 'border-stone-900 bg-stone-50' : 'border-stone-200 bg-white'
+                  isToday ? 'border-stone-900 bg-stone-50' : 'border-stone-200 bg-surface'
                 }`}
               >
                 <div className="mb-2 flex items-baseline justify-between">
@@ -226,7 +228,7 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
                     </div>
                   ))}
                   {dayRules.length === 0 && (
-                    <p className="text-[11px] text-stone-300">Keep last image</p>
+                    <p className="text-[11px] text-stone-500">Keep last image</p>
                   )}
                 </div>
               </div>
@@ -236,8 +238,8 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
       </div>
 
       {/* Rules List */}
-      {schedules.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-stone-300 bg-white py-14 text-center">
+      {visible.length === 0 ? (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-stone-300 bg-surface py-14 text-center">
           <Clock className="mb-3 h-9 w-9 text-stone-300" />
           <p className="text-sm font-medium text-stone-700">No schedule rules yet</p>
           <p className="mt-1 text-xs text-stone-500">
@@ -249,7 +251,7 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
           {visible.map((rule) => (
             <div
               key={rule.id}
-              className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border bg-white p-4 transition ${
+              className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border bg-surface p-4 transition ${
                 rule.enabled ? 'border-stone-200' : 'border-stone-200 opacity-60'
               }`}
             >
@@ -316,7 +318,7 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
                   disabled={busyId === rule.id}
                   onClick={() => handleRunNow(rule)}
                   title="Run now"
-                  className="flex items-center gap-1 rounded-xl bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-50"
+                  className="flex items-center gap-1 rounded-xl bg-action px-3 py-1.5 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
                 >
                   <Play className="h-3.5 w-3.5" /> Run Now
                 </button>

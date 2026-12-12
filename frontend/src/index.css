@@ -3,8 +3,111 @@
 @source "./components/*.tsx";
 @source "./pages/*.tsx";
 
+/* The same neutral scale is used by the gallery, setup, dialogs and node tools. */
+@theme {
+  --color-surface: light-dark(#fff, #232b38);
+  --color-action: light-dark(#235bb9, #94b1df);
+  --color-action-hover: light-dark(#194891, #b5cefa);
+  --color-on-action: light-dark(#fff, #15171a);
+  --color-tint: light-dark(#e6edfa, #313f54);
+  --color-wall: light-dark(#dbe7f2, #303e53);
+  --color-stone-50: light-dark(#f2f6fb, #191e27);
+  --color-stone-100: light-dark(#e8eef7, #2d394d);
+  --color-stone-200: light-dark(#dce4ef, #394356);
+  --color-stone-300: light-dark(#bccadd, #52627a);
+  --color-stone-400: light-dark(#74849c, #99a9c1);
+  --color-stone-500: light-dark(#586980, #b0bed0);
+  --color-stone-600: light-dark(#50617a, #bdcbe0);
+  --color-stone-700: light-dark(#394d69, #d0daea);
+  --color-stone-800: light-dark(#243958, #e1e9fa);
+  --color-stone-900: light-dark(#172742, #f1f5ff);
+  --color-stone-950: #101927;
+}
+
 @layer base {
-  body {
-    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: -.012em; }
+  h1 { letter-spacing: -.04em; }
+  h2, h3 { letter-spacing: -.02em; }
+  button:enabled, select:enabled, summary { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--color-action); outline-offset: 3px; }
+  :is(select, input, textarea) { min-width: 0; max-width: 100%; accent-color: var(--color-action); }
+  option { color: var(--color-stone-900); background: var(--color-surface); }
+  progress { appearance: none; border: 0; border-radius: 6px; overflow: hidden; background: var(--color-stone-200); }
+  progress::-webkit-progress-bar { background: var(--color-stone-200); }
+  progress::-webkit-progress-value { background: var(--color-action); }
+  progress::-moz-progress-bar { background: var(--color-action); }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --color-amber-50: #3b3021; --color-amber-100: #493925; --color-amber-200: #715632;
+      --color-amber-700: #ffd383; --color-amber-800: #ffda96;
+      --color-red-50: #432633; --color-red-200: #804752; --color-red-300: #995460;
+      --color-red-600: #ff9197; --color-red-700: #ffa9af; --color-red-800: #ffc0c4;
+      --color-emerald-50: #173c36; --color-emerald-200: #22584c; --color-emerald-300: #31715f;
+      --color-emerald-700: #87ddb2; --color-emerald-800: #a4ecc5;
+      --color-indigo-50: #283452; --color-indigo-300: #495e95;
+      --color-indigo-600: #a5baff; --color-indigo-800: #c9d6ff;
+      --color-rose-50: #472836; --color-rose-500: #ff8a86; --color-rose-600: #ffa3a0;
+      --color-sky-600: #7dd3fc;
+    }
+  }
+}
+
+@layer components {
+  .ink-logo { position: relative; display: inline-block; width: 33px; height: 31px; }
+  .ink-logo i {
+    position: absolute; width: 25px; height: 20px; bottom: 2px; right: 0; border-radius: 4px;
+    background: var(--color-action); box-shadow: 0 0 0 1.5px var(--color-surface);
+  }
+  .ink-logo i:first-child { bottom: 9px; right: 7px; transform: rotate(-12deg); background: #197c76; }
+  .ink-logo i:nth-child(2) { bottom: 6px; right: 4px; transform: rotate(-5deg); background: #f7bb41; }
+  .ink-logo i:last-child::before, .ink-logo i:last-child::after {
+    content: ""; position: absolute; background: var(--color-on-action);
+  }
+  .ink-logo i:last-child::before { top: 5px; left: 5px; width: 5px; height: 5px; border-radius: 50%; }
+  .ink-logo i:last-child::after {
+    inset: auto 3px 4px; height: 7px; clip-path: polygon(0 100%,30% 40%,48% 72%,72% 5%,100% 100%);
+  }
+  .display-wall {
+    display: grid; place-items: center; padding: 8% 7%; border-radius: 12px;
+    background: linear-gradient(125deg,#ffffff22,transparent 58%,#2532410c),var(--color-wall);
+  }
+  .display-frame {
+    width: 100%; padding: 2%; border-radius: 2px;
+    background: linear-gradient(120deg,#354255,#1b2533 27%,#303845 87%,#1f2835);
+    box-shadow: inset 1px 1px 1px #768191,0 2px 2px #0f17358a,2px 6px 10px #16233430,4px 14px 24px #17203330;
+  }
+  .display-mat { padding: 5%; background: #fffcf4; box-shadow: inset 1px 2px 4px #23190940; }
+  .display-wall.compact { padding: 8px; border-radius: 8px; }
+  .compact .display-frame { padding: 2px; box-shadow: 0 1px 2px #16233477,1px 3px 4px #17203336; }
+  .compact .display-mat { box-shadow: inset 0 1px 1px #16233433; }
+  .gallery-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; justify-content: space-between; }
+  .gallery-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem .75rem; }
+  @media (min-width: 36rem) {
+    .gallery-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.5rem 1.125rem; }
+  }
+  @media (min-width: 48rem) {
+    .gallery-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.5rem 1.25rem; }
+    .room-layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; gap: 1.75rem; }
+    .room-layout .gallery-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+    .room-layout .gallery-tools { flex-wrap: nowrap; gap: .5rem; }
+    .room-layout .gallery-tools input { width: 100%; }
+    .frame-workspace { position: sticky; top: 5.5rem; }
+  }
+  .image-actions { display: flex; }
+  .gallery-action {
+    display: inline-grid; place-items: center; height: 32px; width: 32px;
+    border-radius: 8px; color: var(--color-stone-600);
+  }
+  .gallery-action:hover { color: var(--color-action); background: var(--color-tint); }
+  @media (pointer:coarse), (hover:none) {
+    .gallery-action { height: 44px; width: 44px; }
+    .gallery-caption { flex-wrap: wrap; justify-content: space-between; }
+    .gallery-caption h3 { flex: 0 0 100%; padding-top: 2px; }
+    .gallery-more[aria-expanded=false] + .image-actions { display: none; }
+  }
+  @media (hover:hover) and (pointer:fine) {
+    .gallery-more { display: none; }
+    .gallery-tile:not(:hover,:focus-within) .image-actions { opacity: 0; pointer-events: none; }
   }
 }

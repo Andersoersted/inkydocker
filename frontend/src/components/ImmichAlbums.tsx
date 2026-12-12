@@ -64,7 +64,7 @@ export function ImmichAlbums({ albums, selected, onSelect, onRotate, onRefresh }
         <h2 className="text-sm font-semibold text-stone-800">Immich albums</h2>
         <select aria-label="Filter by Immich album" value={selected?.immich_album_id ?? ''}
           onChange={event => { setNotice(''); onSelect(event.target.value) }}
-          className="max-w-[52%] rounded-lg border border-stone-200 bg-white px-2 py-1 text-xs text-stone-700">
+          className="max-w-[52%] rounded-lg border border-stone-200 bg-surface px-2 py-1 text-xs text-stone-700">
           <option value="">All albums</option>
           {albums.map(album => (
             <option key={album.id} value={album.immich_album_id}>{albumLabel(album, albums)}</option>
@@ -73,7 +73,7 @@ export function ImmichAlbums({ albums, selected, onSelect, onRotate, onRefresh }
       </div>
       <div ref={strip} className="relative flex gap-2 overflow-x-auto pb-2">
         <button type="button" aria-pressed={!selected} onClick={() => { setNotice(''); onSelect('') }}
-          className="flex shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-stone-200 bg-white px-4 text-xs font-medium text-stone-600 aria-pressed:border-stone-900 aria-pressed:bg-stone-900 aria-pressed:text-white">
+          className="flex shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-stone-200 bg-surface px-4 text-xs font-medium text-stone-600 aria-pressed:border-action aria-pressed:bg-action aria-pressed:text-on-action">
           <LayoutGrid className="h-4 w-4" /> All items
         </button>
         {albums.map(album => {
@@ -82,7 +82,7 @@ export function ImmichAlbums({ albums, selected, onSelect, onRotate, onRefresh }
           return (
             <button type="button" key={album.id} aria-pressed={album.id === selected?.id} title={albumLabel(album, albums)}
               onClick={() => { setNotice(''); onSelect(album.immich_album_id) }}
-              className="flex w-60 shrink-0 items-center gap-3 rounded-xl border border-stone-200 bg-white p-2 text-left transition hover:border-stone-400 aria-pressed:border-emerald-600 aria-pressed:bg-emerald-50">
+              className="flex w-60 shrink-0 items-center gap-3 rounded-xl border border-stone-200 bg-surface p-2 text-left transition hover:border-stone-400 aria-pressed:border-action aria-pressed:bg-tint">
               {cover
                 ? <img alt="" src={cover} loading="lazy" className="h-12 w-14 shrink-0 rounded-lg object-cover" />
                 : <span className="grid h-12 w-14 shrink-0 place-items-center rounded-lg bg-stone-100 text-stone-400"><Images className="h-5 w-5" /></span>}
@@ -101,7 +101,7 @@ export function ImmichAlbums({ albums, selected, onSelect, onRotate, onRefresh }
         })}
       </div>
       {selected && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white p-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-surface p-3">
           <div className="min-w-0 flex-1 basis-44">
             <h3 className="break-words text-base font-semibold text-stone-900">{albumLabel(selected, albums)}</h3>
             <p className="text-xs text-stone-500">{selected.last_synced_at
@@ -116,7 +116,7 @@ export function ImmichAlbums({ albums, selected, onSelect, onRotate, onRefresh }
               <RefreshCw className={`h-3.5 w-3.5 ${syncing === selected.id ? 'animate-spin' : ''}`} /> Sync now
             </button>
             <button type="button" onClick={() => onRotate(selected)}
-              className="flex items-center gap-1.5 rounded-lg bg-stone-900 px-3 py-2 text-white hover:bg-stone-800">
+              className="flex items-center gap-1.5 rounded-lg bg-action px-3 py-2 text-on-action hover:bg-action-hover">
               <CalendarPlus className="h-3.5 w-3.5" /> Rotate album
             </button>
           </div>

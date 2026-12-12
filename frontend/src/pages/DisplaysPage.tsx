@@ -3,7 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ChevronDown,
   ChevronRight,
-  Monitor,
+  CalendarDays,
+  Images,
   Plus,
   Radar,
   RefreshCw,
@@ -16,16 +17,19 @@ import {
 import { api, type Device, type DiscoveredNode } from '../api/client'
 import { PiWizard } from '../components/PiWizard'
 import { NodeControlPanel } from '../components/NodeControlPanel'
-import { confirmedPreview, DeliveryStatus } from '../components/DeliveryStatus'
+import { DeliveryStatus } from '../components/DeliveryStatus'
+import { DisplayFrame } from '../components/DisplayFrame'
 
 interface DisplaysPageProps {
   devices: Device[]
   onChanged: () => void
+  onChooseContent: (id: number) => void
+  onViewSchedule: (id: number) => void
 }
 
 const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6']
 
-export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
+export function DisplaysPage({ devices, onChanged, onChooseContent, onViewSchedule }: DisplaysPageProps) {
   const queryClient = useQueryClient()
   const [activeNodeId, setActiveNodeId] = useState<number | null>(null)
 
@@ -174,14 +178,14 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
 
   return (
     <div className="space-y-6">
-      <section className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-6">
+      <section className="rounded-2xl border border-stone-200 bg-surface p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold tracking-tight text-stone-900">Your displays</h2>
+            <h1 className="text-2xl font-semibold sm:text-3xl">Your displays</h1>
             <p className="mt-1 text-sm text-stone-500">Set up a Pi over Wi-Fi and manage it here.</p>
           </div>
           {!wizard && <button type="button" onClick={() => setWizard(true)}
-            className="inline-flex items-center gap-2 rounded-xl bg-stone-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-stone-700">
+            className="inline-flex items-center gap-2 rounded-xl bg-action px-4 py-2.5 text-sm font-medium text-on-action hover:bg-action-hover">
             <Plus className="h-4 w-4" /> Add Display
           </button>}
         </div>
@@ -192,7 +196,7 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
         }} />}
       </section>
 
-      <details className="rounded-2xl border border-stone-200 bg-white p-4">
+      <details className="rounded-2xl border border-stone-200 bg-surface p-4">
         <summary className="cursor-pointer text-sm font-medium text-stone-600">Find an already installed display</summary>
         <div className="mt-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -200,7 +204,7 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
               type="button"
               onClick={() => handleScan(false)}
               disabled={scanning}
-              className="flex items-center gap-1.5 rounded-xl bg-stone-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-50"
+              className="flex items-center gap-1.5 rounded-xl bg-action px-3.5 py-2 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
             >
               <Radar className={`h-3.5 w-3.5 ${scanning ? 'animate-spin' : ''}`} />
               {scanning ? 'Scanning…' : 'Scan Network'}
@@ -234,7 +238,7 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
                 value={subnet}
                 onChange={(e) => setSubnet(e.target.value)}
                 placeholder="192.168.1.0/24"
-                className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs focus:border-stone-900 focus:outline-none"
+                className="w-full rounded-lg border border-stone-300 bg-surface px-2.5 py-1.5 text-xs focus:border-action focus:outline-none"
               />
             </div>
             <div className="w-24">
@@ -244,14 +248,14 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
                 value={scanPort}
                 onChange={(e) => setScanPort(e.target.value)}
                 placeholder="5000"
-                className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs focus:border-stone-900 focus:outline-none"
+                className="w-full rounded-lg border border-stone-300 bg-surface px-2.5 py-1.5 text-xs focus:border-action focus:outline-none"
               />
             </div>
             <button
               type="button"
               disabled={scanning}
               onClick={() => handleScan(true)}
-              className="rounded-lg bg-stone-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-50"
+              className="rounded-lg bg-action px-3.5 py-1.5 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
             >
               {scanning ? 'Probing…' : 'Probe Subnet'}
             </button>
@@ -281,7 +285,7 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
                       <span className="truncate text-sm font-semibold text-stone-900">
                         {node.friendly_name}
                       </span>
-                      <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-emerald-700 border border-emerald-200">
+                      <span className="rounded-full bg-surface px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-emerald-700 border border-emerald-200">
                         {node.source}
                       </span>
                     </div>
@@ -293,7 +297,7 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
                     type="button"
                     disabled={adoptingKey === node.key}
                     onClick={() => handleAdopt(node)}
-                    className="shrink-0 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+                    className="shrink-0 rounded-xl bg-action px-3 py-1.5 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
                   >
                     {adoptingKey === node.key ? 'Connecting…' : 'Connect'}
                   </button>
@@ -312,98 +316,93 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
             Connected Displays ({devices.length})
           </h2>
           {devices.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-stone-300 bg-white py-16 text-center text-sm text-stone-500">
+            <div className="rounded-2xl border border-dashed border-stone-300 bg-surface py-16 text-center text-sm text-stone-500">
               No displays yet. Choose Add Display to connect your first Pi.
             </div>
           ) : (
-            devices.map((d) => (
-              <div
-                key={d.id}
-                onClick={() => setActiveNodeId(d.id)}
-                className="group flex cursor-pointer flex-wrap items-center justify-between gap-4 rounded-2xl border border-stone-200 bg-white p-4 transition hover:border-stone-400 hover:shadow-sm"
-              >
-                <div className="flex items-center gap-4">
-                  <div className="relative h-16 w-24 overflow-hidden rounded-xl border border-stone-200 bg-stone-100">
-                    {confirmedPreview(d) ? (
-                      <img
-                        src={confirmedPreview(d)}
-                        alt={d.last_sent?.title ?? 'Confirmed preview'}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-stone-400">
-                        <Monitor className="h-6 w-6" />
-                      </div>
-                    )}
-                    <span
-                      className="absolute bottom-1 left-1 h-2.5 w-2.5 rounded-full ring-2 ring-white"
-                      style={{ backgroundColor: d.color }}
-                    />
-                  </div>
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-semibold text-stone-900 group-hover:underline">
-                        {d.friendly_name}
-                      </h3>
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                          d.online
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-stone-100 text-stone-500'
-                        }`}
-                      >
-                        {d.online ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
-                        {d.online ? 'Online' : 'Offline'}
-                      </span>
-                      <DeliveryStatus status={d.delivery_status} />
-                      {d.node_version && (
-                        <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-500">
-                          {d.node_version}
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-0.5 text-xs text-stone-500">
-                      {d.address} · {d.display_name} · {d.resolution} · {d.orientation}
-                    </p>
-                  </div>
-                </div>
-
+            <div className="grid gap-4 md:grid-cols-2">
+              {devices.map((d) => (
                 <div
-                  className="flex items-center gap-2"
-                  onClick={(e) => e.stopPropagation()}
+                  key={d.id}
+                  onClick={() => setActiveNodeId(d.id)}
+                  className="group flex min-w-0 cursor-pointer flex-col gap-4 rounded-2xl border border-stone-200 bg-surface p-4 transition hover:border-action/60"
                 >
-                  <button
-                    type="button"
-                    onClick={() => setActiveNodeId(d.id)}
-                    className="flex items-center gap-1.5 rounded-xl bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-800"
+                  <div className="flex items-center gap-3">
+                    <div className="w-1/4 max-w-28 shrink-0"><DisplayFrame device={d} compact /></div>
+                    <div className="min-w-0 [overflow-wrap:anywhere]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="size-2 rounded-full" style={{ backgroundColor: d.color }} />
+                        <h3 className="text-base font-semibold group-hover:text-action">
+                          {d.friendly_name}
+                        </h3>
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            d.online
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-stone-100 text-stone-500'
+                          }`}
+                        >
+                          {d.online ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+                          {d.online ? 'Online' : 'Offline'}
+                        </span>
+                        <DeliveryStatus status={d.delivery_status} />
+                        {d.node_version && (
+                          <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-500">
+                            {d.node_version}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-xs leading-5 text-stone-500">
+                        {d.display_name} · {d.resolution} · {d.orientation}<br />{d.address}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div
+                    className="mt-auto flex flex-wrap items-center gap-2 border-t border-stone-200 pt-3"
+                    onClick={(e) => e.stopPropagation()}
                   >
-                    <Sliders className="h-3.5 w-3.5" />
-                    Manage
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleTest(d.id)}
-                    title="Check connection"
-                    className="rounded-xl border border-stone-200 p-1.5 text-stone-600 hover:bg-stone-100"
-                  >
-                    <RefreshCw className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(d)}
-                    title="Delete display"
-                    className="rounded-xl border border-stone-200 p-1.5 text-stone-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                    <button type="button" onClick={() => onChooseContent(d.id)}
+                      className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-action px-3 text-sm font-medium text-on-action hover:bg-action-hover">
+                      <Images className="size-4" /> Choose content
+                    </button>
+                    <button type="button" onClick={() => onViewSchedule(d.id)}
+                      className="mr-auto inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-tint px-3 text-sm font-medium text-action">
+                      <CalendarDays className="size-4" /> Schedule
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveNodeId(d.id)}
+                      className="flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-stone-700 hover:bg-stone-100"
+                    >
+                      <Sliders className="h-3.5 w-3.5" />
+                      Manage
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleTest(d.id)}
+                      title="Check connection"
+                      className="gallery-action"
+                    >
+                      <RefreshCw className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(d)}
+                      title="Delete display"
+                      className="gallery-action hover:bg-red-50 hover:text-red-600"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))
+              ))}
+            </div>
           )}
         </div>
 
         {/* Manual Add Display Form */}
-        <details className="rounded-2xl border border-stone-200 bg-white p-4">
+        <details className="rounded-2xl border border-stone-200 bg-surface p-4">
           <summary className="cursor-pointer text-sm font-medium text-stone-600">Advanced · Connect by address</summary>
           <p className="mb-4 text-xs text-stone-500">
             Enter an <code className="rounded bg-stone-100 px-1">inky-node</code> IP/hostname and
@@ -426,7 +425,7 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
                   placeholder="192.168.1.50:5000"
-                  className="flex-1 rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                  className="flex-1 rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                 />
                 <button
                   type="button"
@@ -448,7 +447,7 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
                 value={friendlyName}
                 onChange={(e) => setFriendlyName(e.target.value)}
                 placeholder="Living Room Frame"
-                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
               />
             </div>
 
@@ -461,7 +460,7 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
                 value={apiToken}
                 onChange={(e) => setApiToken(e.target.value)}
                 placeholder="If token auth is enabled on node"
-                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
               />
             </div>
 
@@ -474,7 +473,7 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
                   value={resolution}
                   onChange={(e) => setResolution(e.target.value)}
                   placeholder="800x480"
-                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                 />
               </div>
               <div>
@@ -482,7 +481,7 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
                 <select
                   value={orientation}
                   onChange={(e) => setOrientation(e.target.value as 'landscape' | 'portrait')}
-                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                 >
                   <option value="landscape">Landscape</option>
                   <option value="portrait">Portrait</option>
@@ -510,7 +509,7 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
             <button
               type="submit"
               disabled={saving}
-              className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-stone-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-stone-800 disabled:opacity-50"
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-action px-4 py-2.5 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
             >
               <Plus className="h-4 w-4" />
               {saving ? 'Connecting…' : 'Connect & Open Node'}

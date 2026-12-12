@@ -24,7 +24,9 @@ import {
   WifiOff,
 } from 'lucide-react'
 import { api, type Device, type NodeAction } from '../api/client'
+import { useNodeStatus } from '../api/useNodeStatus'
 import { DeliveryStatus } from './DeliveryStatus'
+import { DisplayFrame } from './DisplayFrame'
 
 interface NodeControlPanelProps {
   device: Device
@@ -137,13 +139,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
     device.auto_update_time,
   ])
 
-  const statusQuery = useQuery({
-    // Probing a standalone display updates last_seen_at. Keep this query
-    // independent of managed device events to avoid triggering another probe.
-    queryKey: [device.managed ? 'node-status' : 'standalone-status', device.id],
-    queryFn: () => api.getNodeStatus(device.id),
-    refetchInterval: device.managed ? false : 10_000,
-  })
+  const statusQuery = useNodeStatus(device)
 
   const logsQuery = useQuery({
     queryKey: ['node-logs', device.id],
@@ -304,7 +300,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
   return (
     <div className="space-y-6">
       {/* Top Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-stone-200 bg-white p-5">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-stone-200 bg-surface p-5">
         <div className="flex items-center gap-3.5">
           <button
             type="button"
@@ -361,7 +357,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
       </div>
 
       {liveDevice.managed && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white px-4 py-3 text-xs text-stone-600">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-surface px-4 py-3 text-xs text-stone-600">
           <div className="flex flex-wrap items-center gap-2" role="status">
             <DeliveryStatus status={liveDevice.delivery_status} />
             {liveDevice.maintenance ? <span>{liveDevice.maintenance === 'reboot' ? 'Restart' : 'Update'} {liveDevice.maintenance_status}</span>
@@ -394,7 +390,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left: Live Screen Preview + Quick Display Controls */}
         <div className="space-y-4 lg:col-span-5">
-          <div className="rounded-2xl border border-stone-200 bg-white p-5">
+          <div className="rounded-2xl border border-stone-200 bg-surface p-5">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="flex items-center gap-2 text-sm font-semibold text-stone-900">
                 <Monitor className="h-4 w-4 text-stone-500" />
@@ -412,27 +408,19 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
               </button>
             </div>
 
-            <div className="relative overflow-hidden rounded-xl border border-stone-200 bg-stone-100 aspect-[5/3] flex items-center justify-center">
-              {!previewFailed && (!liveDevice.managed || liveDevice.last_sent_at) ? (
-                <img
-                  src={api.getNodePreviewUrl(device.id, previewTs)}
-                  alt="Current e-ink screen"
-                  onError={() => setPreviewFailed(true)}
-                  className="h-full w-full object-contain"
-                />
-              ) : !liveDevice.managed && liveDevice.last_sent ? (
-                <img
-                  src={liveDevice.last_sent.thumbnail_url}
-                  alt={liveDevice.last_sent.title}
-                  className="h-full w-full object-contain opacity-90"
-                />
-              ) : (
-                <div className="flex flex-col items-center gap-2 text-stone-400">
-                  <ImageIcon className="h-8 w-8" />
-                  <span className="text-xs">{device.managed && !liveDevice.last_sent_at ? 'Send a photo to see the first preview' : 'No live screen preview available'}</span>
-                </div>
-              )}
-            </div>
+            {!previewFailed && (!liveDevice.managed || liveDevice.last_sent_at) ? (
+              <DisplayFrame device={liveDevice} preview={{
+                url: api.getNodePreviewUrl(device.id, previewTs), title: 'Current e-ink screen',
+                hardware: true, onError: () => setPreviewFailed(true),
+              }} />
+            ) : !liveDevice.managed && liveDevice.last_sent ? (
+              <DisplayFrame device={liveDevice} />
+            ) : (
+              <div className="flex aspect-5/3 flex-col items-center justify-center gap-2 rounded-xl bg-wall text-stone-500">
+                <ImageIcon className="h-8 w-8" />
+                <span className="text-xs">{device.managed && !liveDevice.last_sent_at ? 'Send a photo to see the first preview' : 'No live screen preview available'}</span>
+              </div>
+            )}
 
             {/* Quick Display Controls */}
             <div className="mt-4 grid grid-cols-2 gap-2">
@@ -447,7 +435,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                 type="button"
                 disabled={busyAction !== null}
                 onClick={() => fileInputRef.current?.click()}
-                className="col-span-2 flex items-center justify-center gap-2 rounded-xl bg-stone-900 px-4 py-2.5 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-50"
+                className="col-span-2 flex items-center justify-center gap-2 rounded-xl bg-action px-4 py-2.5 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
               >
                 <Upload className="h-3.5 w-3.5" />
                 {busyAction === 'upload' ? 'Sending to display…' : 'Send Image Directly to Node'}
@@ -491,7 +479,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
         {/* Right: Telemetry + Tabs */}
         <div className="space-y-4 lg:col-span-7">
           {/* Sub-tabs */}
-          <div className="flex flex-wrap gap-1 rounded-2xl border border-stone-200 bg-white p-1.5">
+          <div className="flex flex-wrap gap-1 rounded-2xl border border-stone-200 bg-surface p-1.5">
             {(
               [
                 ['overview', 'Telemetry & System', Activity],
@@ -506,7 +494,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                 onClick={() => setTab(key)}
                 className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition ${
                   tab === key
-                    ? 'bg-stone-900 text-white'
+                    ? 'bg-action text-on-action'
                     : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900'
                 }`}
               >
@@ -519,7 +507,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
           {tab === 'overview' && (
             <div className="space-y-4">
               {/* Telemetry Card */}
-              <div className="rounded-2xl border border-stone-200 bg-white p-5">
+              <div className="rounded-2xl border border-stone-200 bg-surface p-5">
                 <div className="mb-3 flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-stone-900">System Telemetry</h3>
                   {metrics?.supported && (
@@ -552,7 +540,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
               </div>
 
               {/* System Administration Card */}
-              <div className="rounded-2xl border border-stone-200 bg-white p-5">
+              <div className="rounded-2xl border border-stone-200 bg-surface p-5">
                 <h3 className="mb-1 text-sm font-semibold text-stone-900">System Administration</h3>
                 <p className="mb-4 text-xs text-stone-500">
                   {device.managed ? `Pi app ${String(info?.revision || '…').slice(0, 8)} · ${String(info?.os || 'Raspberry Pi OS')} · ${current ? 'Up to date' : info?.revision ? 'Update available' : 'Checking release'}`
@@ -610,7 +598,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
               </div>
 
               {/* Scheduled OS & inky-node Updates Card */}
-              <div className="rounded-2xl border border-stone-200 bg-white p-5">
+              <div className="rounded-2xl border border-stone-200 bg-surface p-5">
                 <div className="mb-3 flex items-center justify-between gap-2">
                   <div>
                     <h3 className="flex items-center gap-2 text-sm font-semibold text-stone-900">
@@ -646,7 +634,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                         onChange={(e) =>
                           setAutoUpdateKind(e.target.value as 'app' | 'os' | 'both')
                         }
-                        className="w-full rounded-xl border border-stone-300 px-3 py-2 text-xs focus:border-stone-900 focus:outline-none"
+                        className="w-full rounded-xl border border-stone-300 px-3 py-2 text-xs focus:border-action focus:outline-none"
                       >
                         <option value="both">inky-node + Raspberry Pi OS</option>
                         <option value="os">Raspberry Pi OS only</option>
@@ -662,7 +650,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                         onChange={(e) =>
                           setAutoUpdateDay(e.target.value as Device['auto_update_day'])
                         }
-                        className="w-full rounded-xl border border-stone-300 px-3 py-2 text-xs focus:border-stone-900 focus:outline-none"
+                        className="w-full rounded-xl border border-stone-300 px-3 py-2 text-xs focus:border-action focus:outline-none"
                       >
                         <option value="daily">Every Day</option>
                         <option value="sun">Sunday</option>
@@ -682,7 +670,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                         type="time"
                         value={autoUpdateTime}
                         onChange={(e) => setAutoUpdateTime(e.target.value)}
-                        className="w-full rounded-xl border border-stone-300 px-3 py-2 text-xs focus:border-stone-900 focus:outline-none"
+                        className="w-full rounded-xl border border-stone-300 px-3 py-2 text-xs focus:border-action focus:outline-none"
                       />
                     </div>
                   </div>
@@ -705,7 +693,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                     <button
                       type="submit"
                       disabled={savingUpdateSchedule || maintenanceDisabled}
-                      className="rounded-xl bg-stone-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-50"
+                      className="rounded-xl bg-action px-3.5 py-2 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
                     >
                       {savingUpdateSchedule ? 'Saving…' : 'Save Update Schedule'}
                     </button>
@@ -716,7 +704,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
           )}
 
           {tab === 'settings' && (
-            <div className="rounded-2xl border border-stone-200 bg-white p-5">
+            <div className="rounded-2xl border border-stone-200 bg-surface p-5">
               <form onSubmit={handleSaveSettings} className="space-y-4">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
@@ -728,7 +716,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                       required
                       value={friendlyName}
                       onChange={(e) => setFriendlyName(e.target.value)}
-                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                     />
                   </div>
                   <div>
@@ -741,7 +729,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                       readOnly={device.managed}
                       value={address}
                       onChange={(e) => setAddress(e.target.value)}
-                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                     />
                   </div>
                   <div>
@@ -754,7 +742,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                       readOnly={device.managed}
                       value={resolution}
                       onChange={(e) => setResolution(e.target.value)}
-                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                     />
                   </div>
                   <div>
@@ -764,7 +752,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                     <select
                       value={orientation}
                       onChange={(e) => setOrientation(e.target.value as 'landscape' | 'portrait')}
-                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                     >
                       <option value="landscape">Landscape</option>
                       <option value="portrait">Portrait</option>
@@ -782,7 +770,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                     value={apiToken}
                     onChange={(e) => setApiToken(e.target.value)}
                     placeholder={liveDevice.has_token ? '••••••••••••' : 'Bearer token if enabled on node'}
-                    className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                    className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                   />
                 </div>
 
@@ -816,7 +804,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                   <button
                     type="submit"
                     disabled={savingSettings}
-                    className="rounded-xl bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-50"
+                    className="rounded-xl bg-action px-4 py-2 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
                   >
                     {savingSettings ? 'Saving…' : 'Save Changes'}
                   </button>
@@ -826,7 +814,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
           )}
 
           {tab === 'logs' && (
-            <div className="rounded-2xl border border-stone-200 bg-white p-5">
+            <div className="rounded-2xl border border-stone-200 bg-surface p-5">
               <div className="mb-3 flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-stone-900">Node Logs</h3>
                 <button
@@ -845,7 +833,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                   {(logsQuery.error as Error).message}
                 </div>
               ) : logsQuery.data?.supported ? (
-                <pre className="max-h-96 overflow-auto rounded-xl bg-stone-950 p-4 font-mono text-[11px] leading-relaxed text-stone-200">
+                <pre className="max-h-96 overflow-auto rounded-xl bg-stone-950 p-4 font-mono text-[11px] leading-relaxed text-slate-200">
                   {logsQuery.data.lines.length > 0
                     ? logsQuery.data.lines.join('\n')
                     : '(No log entries returned)'}
@@ -859,7 +847,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
           )}
 
           {tab === 'history' && (
-            <div className="rounded-2xl border border-stone-200 bg-white p-5">
+            <div className="rounded-2xl border border-stone-200 bg-surface p-5">
               <h3 className="mb-3 text-sm font-semibold text-stone-900">Recent Sends</h3>
               {historyQuery.isLoading ? (
                 <div className="py-8 text-center text-xs text-stone-500">Loading history…</div>

@@ -28,7 +28,7 @@ const types = [
   ['playlist', 'Photo Rotation', Images],
 ] as const
 
-const field = 'mt-1 w-full min-w-0 rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-stone-900'
+const field = 'mt-1 w-full min-w-0 rounded-xl border border-stone-300 bg-surface px-3 py-2 text-sm text-stone-900 focus:border-action'
 
 export function ScheduleModal({
   devices, preselectedItem, preselectedAlbum, preselectedDeviceId, onClose, onCreated,
@@ -100,7 +100,7 @@ export function ScheduleModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 p-3 backdrop-blur-xs"
       onKeyDown={event => { if (event.key === 'Escape' && !busy) onClose() }}>
       <form role="dialog" aria-modal="true" aria-labelledby="schedule-heading" onSubmit={handleSubmit}
-        className="flex max-h-[94dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white text-xs font-medium text-stone-600 shadow-2xl">
+        className="flex max-h-[94dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-surface text-xs font-medium text-stone-600 shadow-2xl">
         <div className="flex items-center justify-between border-b border-stone-200 px-5 py-3">
           <h2 id="schedule-heading" className="text-lg font-semibold text-stone-900">New Schedule Rule</h2>
           <button type="button" aria-label="Close schedule" onClick={onClose} className="rounded-lg p-2 hover:bg-stone-100">
@@ -117,7 +117,7 @@ export function ScheduleModal({
                   setKind(key); setError(''); setRecurrence('daily')
                 }}
                 className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border px-1 py-3 transition ${kind === key
-                  ? 'border-stone-900 bg-stone-900 text-white' : 'border-stone-200 text-stone-700 hover:bg-stone-50'}`}>
+                  ? 'border-action bg-action text-on-action' : 'border-stone-200 text-stone-700 hover:bg-stone-50'}`}>
                 <Icon className="h-4 w-4" />
                 {label}
               </button>
@@ -188,7 +188,7 @@ export function ScheduleModal({
           <div className="flex justify-end gap-3 text-sm">
             <button type="button" onClick={onClose} className="rounded-xl px-4 py-2 hover:bg-stone-50">Cancel</button>
             <button type="submit" disabled={busy || !canSubmit}
-              className="rounded-xl bg-stone-900 px-5 py-2.5 text-white hover:bg-stone-800 disabled:opacity-50">
+              className="rounded-xl bg-action px-5 py-2.5 text-on-action hover:bg-action-hover disabled:opacity-50">
               {busy ? 'Saving…' : 'Create Schedule'}
             </button>
           </div>
