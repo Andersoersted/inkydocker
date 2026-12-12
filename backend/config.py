@@ -34,3 +34,6 @@ class Config:
     START_SCHEDULER = os.environ.get("START_SCHEDULER", "true").lower() == "true"
     START_TAGGER_WORKER = os.environ.get("START_TAGGER_WORKER", "true").lower() == "true"
     LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()
+
+    IMMICH_URL = os.environ.get("IMMICH_URL", "")
+    IMMICH_API_KEY = os.environ.get("IMMICH_API_KEY", "")

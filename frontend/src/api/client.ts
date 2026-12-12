@@ -144,6 +144,44 @@ export interface AppSettings {
   default_location: string
   pairing_token?: string
   hub_url?: string
+  immich_url: string
+  immich_has_api_key: boolean
+  immich_download_quality: 'preview' | 'original'
+  immich_sync_interval_minutes: number
+}
+
+export interface ImmichSubscription {
+  id: number
+  immich_album_id: string
+  name: string
+  tag_name: string
+  enabled: boolean
+  remove_deleted: boolean
+  asset_count: number
+  last_synced_at: string | null
+  last_sync_status: string | null
+  last_sync_message: string | null
+  created_at: string | null
+}
+
+export interface ImmichRemoteAlbum {
+  id: string
+  album_name: string
+  description: string
+  asset_count: number
+  thumbnail_asset_id: string | null
+  shared: boolean
+  updated_at: string | null
+  subscribed: boolean
+  subscription: ImmichSubscription | null
+}
+
+export interface ImmichSyncResult {
+  subscription: ImmichSubscription
+  imported: number
+  skipped: number
+  removed: number
+  errors: string[]
 }
 
 export interface AIStatus {
@@ -380,7 +418,7 @@ export const api = {
 
   // Settings
   getSettings: () => request<{ settings: AppSettings; ai_status: AIStatus }>('/api/v1/settings'),
-  updateSettings: (payload: Partial<AppSettings>) =>
+  updateSettings: (payload: Partial<AppSettings> & { immich_api_key?: string }) =>
     request<{ settings: AppSettings }>('/api/v1/settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -390,4 +428,49 @@ export const api = {
     request<{ queued: number; ai_status: AIStatus }>('/api/v1/settings/ai/retag-all', {
       method: 'POST',
     }),
+
+  // Immich
+  testImmich: (payload?: { immich_url?: string; immich_api_key?: string }) =>
+    request<{ ok: boolean; album_count: number; message: string }>('/api/v1/immich/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload ?? {}),
+    }),
+  listImmichAlbums: () => request<{ albums: ImmichRemoteAlbum[] }>('/api/v1/immich/albums'),
+  listImmichSubscriptions: () =>
+    request<{ subscriptions: ImmichSubscription[] }>('/api/v1/immich/subscriptions'),
+  subscribeImmichAlbum: (payload: {
+    immich_album_id: string
+    remove_deleted?: boolean
+    sync_now?: boolean
+  }) =>
+    request<ImmichSyncResult>('/api/v1/immich/subscriptions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  updateImmichSubscription: (
+    id: number,
+    payload: { enabled?: boolean; remove_deleted?: boolean },
+  ) =>
+    request<{ subscription: ImmichSubscription }>(`/api/v1/immich/subscriptions/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  syncImmichSubscription: (id: number) =>
+    request<ImmichSyncResult>(`/api/v1/immich/subscriptions/${id}/sync`, { method: 'POST' }),
+  syncAllImmich: () =>
+    request<{
+      synced: number
+      imported: number
+      skipped: number
+      removed: number
+      errors: string[]
+    }>('/api/v1/immich/sync-all', { method: 'POST' }),
+  unsubscribeImmichAlbum: (id: number, deletePhotos = false) =>
+    request<{ deleted: boolean }>(
+      `/api/v1/immich/subscriptions/${id}${deletePhotos ? '?delete_photos=true' : ''}`,
+      { method: 'DELETE' },
+    ),
 }

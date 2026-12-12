@@ -10,7 +10,7 @@ from typing import Any, Dict, Optional
 from flask import Flask, jsonify, send_from_directory
 from sqlalchemy import inspect, text
 
-from backend.api import content_bp, devices_bp, schedules_bp, settings_bp
+from backend.api import content_bp, devices_bp, immich_bp, schedules_bp, settings_bp
 from backend.config import Config
 from backend.extensions import db, migrate
 from backend.services.ai_tagger import tagging_queue
@@ -48,6 +48,10 @@ def _ensure_schema_columns() -> None:
         "app_settings": {
             "pairing_token": "VARCHAR(128)",
             "hub_url": "VARCHAR(256)",
+            "immich_url": "VARCHAR(512) DEFAULT ''",
+            "immich_api_key": "VARCHAR(512) DEFAULT ''",
+            "immich_download_quality": "VARCHAR(20) DEFAULT 'preview'",
+            "immich_sync_interval_minutes": "INTEGER DEFAULT 60",
         },
     }
     for table_name, columns in migrations.items():
@@ -87,6 +91,7 @@ def create_app(
     app.register_blueprint(content_bp)
     app.register_blueprint(schedules_bp)
     app.register_blueprint(settings_bp)
+    app.register_blueprint(immich_bp)
 
     with app.app_context():
         db.create_all()

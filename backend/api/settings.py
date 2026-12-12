@@ -47,6 +47,27 @@ def update_settings():
         settings.default_location = str(data["default_location"]).strip()
     if "hub_url" in data:
         settings.hub_url = str(data["hub_url"] or "").strip().rstrip("/")
+    if "immich_url" in data:
+        settings.immich_url = str(data["immich_url"] or "").strip().rstrip("/")
+    if "immich_api_key" in data:
+        raw_key = str(data["immich_api_key"] or "").strip()
+        if raw_key:
+            settings.immich_api_key = raw_key
+        elif data.get("clear_immich_api_key"):
+            settings.immich_api_key = ""
+    if "immich_download_quality" in data:
+        quality = str(data["immich_download_quality"] or "preview").strip().lower()
+        if quality not in {"preview", "original"}:
+            return jsonify({"error": "immich_download_quality must be 'preview' or 'original'"}), 400
+        settings.immich_download_quality = quality
+    if "immich_sync_interval_minutes" in data:
+        try:
+            interval = int(data["immich_sync_interval_minutes"])
+            if interval < 0:
+                raise ValueError("negative")
+        except (TypeError, ValueError):
+            return jsonify({"error": "immich_sync_interval_minutes must be >= 0"}), 400
+        settings.immich_sync_interval_minutes = interval
 
     db.session.commit()
     return jsonify({"settings": settings.to_dict()}), 200

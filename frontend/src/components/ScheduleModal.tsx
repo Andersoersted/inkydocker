@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { X } from 'lucide-react'
-import { api, type ContentItem, type Device } from '../api/client'
+import { api, type ContentItem, type Device, type ImmichSubscription } from '../api/client'
 
 interface ScheduleModalProps {
   devices: Device[]
@@ -41,8 +41,16 @@ export function ScheduleModal({
   const [playlistTag, setPlaylistTag] = useState('')
   const [favoritesOnly, setFavoritesOnly] = useState(false)
   const [refreshBeforeSend, setRefreshBeforeSend] = useState(true)
+  const [immichSubs, setImmichSubs] = useState<ImmichSubscription[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    api
+      .listImmichSubscriptions()
+      .then((res) => setImmichSubs(res.subscriptions))
+      .catch(() => {})
+  }, [])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -166,11 +174,37 @@ export function ScheduleModal({
           ) : (
             <div className="space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-3.5">
               <p className="text-xs font-medium text-stone-700">Photo Rotation Filters</p>
+              {immichSubs.length > 0 && (
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-stone-500">
+                    Quick-pick Subscribed Immich Album
+                  </label>
+                  <select
+                    value={immichSubs.some((s) => s.tag_name === playlistTag) ? playlistTag : ''}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      setPlaylistTag(val)
+                      const match = immichSubs.find((s) => s.tag_name === val)
+                      if (match && !name.trim()) {
+                        setName(`${match.name} Rotation`)
+                      }
+                    }}
+                    className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                  >
+                    <option value="">All photos / custom tag…</option>
+                    {immichSubs.map((sub) => (
+                      <option key={sub.id} value={sub.tag_name}>
+                        Immich: {sub.name} ({sub.asset_count} photos)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <input
                 type="text"
                 value={playlistTag}
                 onChange={(e) => setPlaylistTag(e.target.value)}
-                placeholder="Optional tag filter (e.g. family, mountain)"
+                placeholder="Optional tag filter (e.g. family, immich:Living Room)"
                 className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
               />
               <label className="flex items-center gap-2 text-xs text-stone-700">

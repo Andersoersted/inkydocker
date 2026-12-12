@@ -16,6 +16,7 @@ from backend.services.device_client import (
     trigger_node_action,
 )
 from backend.services.display_pipeline import send_content_to_device
+from backend.services.immich_sync import sync_due_immich_albums
 from backend.services.time_helpers import compute_next_run, get_timezone, now_local, parse_iso_datetime
 
 logger = logging.getLogger("inkydocker.scheduler")
@@ -236,6 +237,14 @@ class SchedulerManager:
             seconds=60,
             args=[app],
             id="run_due_node_updates",
+            replace_existing=True,
+        )
+        self.scheduler.add_job(
+            sync_due_immich_albums,
+            "interval",
+            minutes=5,
+            args=[app],
+            id="sync_due_immich_albums",
             replace_existing=True,
         )
         self.scheduler.start()
