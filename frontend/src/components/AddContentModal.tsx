@@ -107,7 +107,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-xl overflow-hidden rounded-2xl bg-white shadow-2xl">
+      <div className="max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-2xl bg-surface shadow-2xl">
         <div className="flex items-center justify-between border-b border-stone-200 px-6 py-4">
           <h2 className="text-lg font-semibold text-stone-900">Add to Library</h2>
           <button
@@ -135,7 +135,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
               }}
               className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition ${
                 tab === key
-                  ? 'bg-stone-900 text-white'
+                  ? 'bg-action text-on-action'
                   : 'text-stone-600 hover:bg-stone-200/70'
               }`}
             >
@@ -173,7 +173,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
               <p className="mt-1 text-xs text-stone-500">
                 Supports JPEG, PNG, WebP, GIF, and HEIC — automatically AI-tagged in the background
               </p>
-              <label className="mt-5 cursor-pointer rounded-xl bg-stone-900 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-stone-800">
+              <label className="mt-5 cursor-pointer rounded-xl bg-action px-5 py-2.5 text-sm font-medium text-on-action transition hover:bg-action-hover">
                 {busy ? 'Uploading…' : 'Choose Photos'}
                 <input
                   type="file"
@@ -197,7 +197,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
                   value={webTitle}
                   onChange={(e) => setWebTitle(e.target.value)}
                   placeholder="Home Assistant Dashboard"
-                  className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm focus:border-stone-900 focus:outline-none"
+                  className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm focus:border-action focus:outline-none"
                 />
               </div>
               <div>
@@ -208,7 +208,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
                   value={webUrl}
                   onChange={(e) => setWebUrl(e.target.value)}
                   placeholder="https://example.com"
-                  className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm focus:border-stone-900 focus:outline-none"
+                  className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm focus:border-action focus:outline-none"
                 />
               </div>
               <p className="text-xs text-stone-500">
@@ -225,7 +225,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
                 <button
                   type="submit"
                   disabled={busy}
-                  className="rounded-xl bg-stone-900 px-5 py-2 text-sm font-medium text-white hover:bg-stone-800 disabled:opacity-50"
+                  className="rounded-xl bg-action px-5 py-2 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
                 >
                   {busy ? 'Capturing…' : 'Capture Webpage'}
                 </button>
@@ -249,8 +249,8 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
                     onClick={() => setWidgetType(key)}
                     className={`flex flex-col items-center gap-1.5 rounded-xl border p-3 text-xs font-medium transition ${
                       widgetType === key
-                        ? 'border-stone-900 bg-stone-900 text-white'
-                        : 'border-stone-200 bg-white text-stone-700 hover:border-stone-400'
+                        ? 'border-action bg-action text-on-action'
+                        : 'border-stone-200 bg-surface text-stone-700 hover:border-stone-400'
                     }`}
                   >
                     <Icon className="h-5 w-5" />
@@ -267,7 +267,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
                     value={widgetTitle}
                     onChange={(e) => setWidgetTitle(e.target.value)}
                     placeholder="Optional display title"
-                    className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                    className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                   />
                 </div>
                 <div>
@@ -275,7 +275,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
                   <select
                     value={theme}
                     onChange={(e) => setTheme(e.target.value as 'light' | 'dark')}
-                    className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                    className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                   >
                     <option value="light">Paper Light (E-Ink)</option>
                     <option value="dark">High-Contrast Dark</option>
@@ -292,7 +292,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
                       required
                       value={location}
                       onChange={(e) => setLocation(e.target.value)}
-                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                     />
                   </div>
                   <div>
@@ -300,7 +300,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
                     <select
                       value={units}
                       onChange={(e) => setUnits(e.target.value as 'metric' | 'imperial')}
-                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                     >
                       <option value="metric">Celsius (°C, km/h)</option>
                       <option value="imperial">Fahrenheit (°F, mph)</option>
@@ -318,7 +318,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
                       required
                       value={headline}
                       onChange={(e) => setHeadline(e.target.value)}
-                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                     />
                   </div>
                   <div>
@@ -329,7 +329,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
                       value={body}
                       onChange={(e) => setBody(e.target.value)}
                       placeholder="Write a note, reminder, or quote to show on your e-ink display..."
-                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                     />
                   </div>
                   <div>
@@ -339,7 +339,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
                       value={footer}
                       onChange={(e) => setFooter(e.target.value)}
                       placeholder="— Author or family note"
-                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                     />
                   </div>
                 </div>
@@ -353,7 +353,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
                     required
                     value={feedUrl}
                     onChange={(e) => setFeedUrl(e.target.value)}
-                    className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                    className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                   />
                 </div>
               )}
@@ -369,7 +369,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
                 <button
                   type="submit"
                   disabled={busy}
-                  className="rounded-xl bg-stone-900 px-5 py-2 text-sm font-medium text-white hover:bg-stone-800 disabled:opacity-50"
+                  className="rounded-xl bg-action px-5 py-2 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
                 >
                   {busy ? 'Rendering…' : 'Create Smart Widget'}
                 </button>

@@ -1,7 +1,7 @@
 import type { ScheduleRule } from '../api/client'
 
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-const inputClass = 'mt-1 w-full min-w-0 rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-sm text-stone-900 outline-none focus:border-stone-900'
+const inputClass = 'mt-1 w-full min-w-0 rounded-xl border border-stone-300 bg-surface px-2.5 py-2 text-sm text-stone-900 outline-none focus:border-action'
 
 export interface Timing {
   first: string
@@ -58,7 +58,7 @@ export function BlockTiming({ value, onChange, repeat, fixed = false }: {
           return (
             <button type="button" key={label} aria-pressed={selected}
               onClick={() => update({ limited: Boolean(index) })}
-              className={`rounded-lg py-2 ${selected ? 'bg-white text-stone-900 shadow-sm' : 'hover:text-stone-900'}`}>
+              className={`rounded-lg py-2 ${selected ? 'bg-surface text-stone-900 shadow-sm' : 'hover:text-stone-900'}`}>
               {label}
             </button>
           )
@@ -95,7 +95,7 @@ export function BlockTiming({ value, onChange, repeat, fixed = false }: {
               return (
                 <button type="button" key={day} aria-pressed={selected}
                   onClick={() => update({ days: selected ? value.days.filter(d => d !== index) : [...value.days, index] })}
-                  className={`rounded-lg border py-2 ${selected ? 'border-stone-900 bg-stone-900 text-white' : 'border-stone-200 hover:bg-stone-50'}`}>
+                  className={`rounded-lg border py-2 ${selected ? 'border-action bg-action text-on-action' : 'border-stone-200 hover:bg-stone-50'}`}>
                   {day}
                 </button>
               )

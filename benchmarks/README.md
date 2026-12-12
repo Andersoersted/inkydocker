@@ -1,9 +1,9 @@
 # Rendering benchmark
 
-Run from the InkyDocker checkout with Docker on the machine that would host the hub.
+Run from the InkyDocker checkout on an x86-64 Linux hub host for representative timings. Use the same `linux/amd64` target as the deployed hub.
 
 ```sh
-./benchmarks/run.sh --samples 20 > /tmp/inky-render.json
+DOCKER_DEFAULT_PLATFORM=linux/amd64 ./benchmarks/run.sh --samples 20 > /tmp/inky-render.json
 ```
 
 The script compiles a separate Rust binary in release mode. It then runs all three
@@ -48,7 +48,7 @@ requests and target-host power measurements require separate checks.
 The HEIC case isolates a direct render from an HEIC source. The normal upload
 path may already convert the source to JPEG before a display send.
 
-## Example measurements
+## Historical measurements on Apple Silicon
 
 Three runs on the same Apple M5 Max host in an ARM64 Linux VM with six virtual
 CPUs used Python 3.14.11, libvips 8.16.1 and the versions above. Input hashes

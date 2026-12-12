@@ -275,7 +275,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
       )}
 
       {/* Immich Photo Sync */}
-      <div className="rounded-2xl border border-stone-200 bg-white p-6">
+      <div className="rounded-2xl border border-stone-200 bg-surface p-6">
         <div className="mb-1 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Images className="h-5 w-5 text-emerald-600" />
@@ -286,7 +286,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
               type="button"
               onClick={handleSyncAll}
               disabled={immichSyncingAll}
-              className="flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
+              className="flex items-center gap-1.5 rounded-lg border border-stone-300 bg-surface px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${immichSyncingAll ? 'animate-spin' : ''}`} />
               {immichSyncingAll ? 'Syncing…' : 'Sync All Now'}
@@ -308,7 +308,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
               value={settings.immich_url}
               onChange={(e) => setSettings({ ...settings, immich_url: e.target.value })}
               placeholder="http://192.168.1.10:2283"
-              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
             />
           </div>
           <div>
@@ -321,7 +321,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
                 settings.immich_has_api_key ? 'Saved — leave blank to keep' : 'Paste Immich API key'
               }
               autoComplete="off"
-              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
             />
           </div>
           <div>
@@ -334,7 +334,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
                   immich_download_quality: e.target.value as 'preview' | 'original',
                 })
               }
-              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
             >
               <option value="preview">Preview · smaller download</option>
               <option value="original">Original · full resolution</option>
@@ -354,7 +354,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
                   immich_sync_interval_minutes: Math.max(0, Number(e.target.value) || 0),
                 })
               }
-              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
             />
           </div>
         </div>
@@ -376,7 +376,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
             type="button"
             onClick={handleImmichConnect}
             disabled={immichLoading || aiBusy || saving}
-            className="flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-xl bg-action px-4 py-2 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${immichLoading ? 'animate-spin' : ''}`} />
             {immichLoading ? 'Connecting…' : 'Test & Load Albums'}
@@ -445,7 +445,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
                             onClick={() => handleSyncOne(sub)}
                             disabled={Boolean(busy)}
                             title="Sync album now"
-                            className="rounded-lg border border-stone-300 bg-white p-2 text-stone-600 hover:bg-stone-100 disabled:opacity-50"
+                            className="rounded-lg border border-stone-300 bg-surface p-2 text-stone-600 hover:bg-stone-100 disabled:opacity-50"
                           >
                             <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
                           </button>
@@ -456,8 +456,8 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
                           disabled={Boolean(busy)}
                           className={`rounded-lg px-3 py-1.5 text-xs font-medium transition disabled:opacity-50 ${
                             album.subscribed
-                              ? 'border border-emerald-300 bg-white text-emerald-700 hover:bg-red-50 hover:border-red-300 hover:text-red-700'
-                              : 'bg-stone-900 text-white hover:bg-stone-800'
+                              ? 'border border-emerald-300 bg-surface text-emerald-700 hover:bg-red-50 hover:border-red-300 hover:text-red-700'
+                              : 'bg-action text-on-action hover:bg-action-hover'
                           }`}
                         >
                           {busy ? 'Syncing…' : album.subscribed ? 'Subscribed' : 'Subscribe'}
@@ -467,7 +467,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
 
                     {album.subscribed && sub && (
                       <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-emerald-200/70 pt-2 text-[11px] text-stone-600">
-                        <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 font-mono text-stone-700 border border-stone-200">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-surface px-2 py-0.5 font-mono text-stone-700 border border-stone-200">
                           <Tag className="h-3 w-3 text-emerald-600" />
                           {sub.tag_name}
                         </span>
@@ -476,7 +476,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
                             type="checkbox"
                             checked={sub.remove_deleted}
                             onChange={(e) => handleToggleRemoveDeleted(sub, e.target.checked)}
-                            className="h-3.5 w-3.5 rounded accent-stone-900"
+                            className="h-3.5 w-3.5 rounded accent-action"
                           />
                           Delete local copies of photos removed from this album
                         </label>
@@ -498,7 +498,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
       </div>
 
       {/* AI Tagging */}
-      <div className="rounded-2xl border border-stone-200 bg-white p-6">
+      <div className="rounded-2xl border border-stone-200 bg-surface p-6">
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Sparkles className="h-5 w-5 text-indigo-600" />
@@ -510,7 +510,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
               checked={settings.ai_enabled}
               disabled={aiBusy || saving}
               onChange={(e) => selectModel(settings.ai_model, e.target.checked)}
-              className="h-4 w-4 rounded accent-stone-900"
+              className="h-4 w-4 rounded accent-action"
             />
             Enabled
           </label>
@@ -580,7 +580,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
               disabled={aiBusy || saving || preparing ||
                 (state === 'ready' && Boolean(aiStatus?.queued || aiStatus?.active_content_id))}
               onClick={() => state === 'ready' ? handleRetagAll() : selectModel(settings.ai_model)}
-              className="flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
+              className="flex items-center gap-1.5 rounded-lg border border-stone-300 bg-surface px-3 py-1.5 font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${preparing ? 'animate-spin' : ''}`} />
               {state === 'error' ? 'Retry' : state === 'idle' ? 'Download Model' : 'Retag All Photos'}
@@ -606,7 +606,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
             <input type="range" min={0.01} max={1} step={0.01}
               value={settings.ai_min_confidence}
               onChange={(e) => setSettings({ ...settings, ai_min_confidence: Number(e.target.value) })}
-              className="mt-2 block w-full accent-stone-900"
+              className="mt-2 block w-full accent-action"
             />
             <span className="font-normal text-stone-500">Raise for fewer, stronger matches.</span>
           </label>
@@ -614,7 +614,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
       </div>
 
       {/* Browserless */}
-      <div className="rounded-2xl border border-stone-200 bg-white p-6">
+      <div className="rounded-2xl border border-stone-200 bg-surface p-6">
         <div className="mb-4 flex items-center gap-2">
           <Globe className="h-5 w-5 text-sky-600" />
           <h2 className="text-base font-semibold text-stone-900">Browserless Webpage Capture</h2>
@@ -627,7 +627,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
               value={settings.browserless_url}
               onChange={(e) => setSettings({ ...settings, browserless_url: e.target.value })}
               placeholder="http://browserless:3000"
-              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
             />
           </div>
           <div>
@@ -637,7 +637,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
               value={settings.browserless_token}
               onChange={(e) => setSettings({ ...settings, browserless_token: e.target.value })}
               placeholder="••••••••"
-              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
             />
           </div>
         </div>
@@ -647,7 +647,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
         <button
           type="submit"
           disabled={saving || aiBusy}
-          className="rounded-xl bg-stone-900 px-6 py-2.5 text-sm font-medium text-white hover:bg-stone-800 disabled:opacity-50"
+          className="rounded-xl bg-action px-6 py-2.5 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
         >
           {saving ? 'Saving…' : 'Save Settings'}
         </button>

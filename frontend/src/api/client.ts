@@ -142,6 +142,8 @@ export interface ScheduleRule {
   last_message: string | null
 }
 
+export type UpcomingRun = Pick<ScheduleRule, 'device_id' | 'name' | 'next_run_at'>
+
 export interface AppSettings {
   browserless_url: string
   browserless_token: string
@@ -343,6 +345,8 @@ export const api = {
   },
 
   // Content
+  previewUrl: (id: number, device: Device, version: number) =>
+    `/api/v1/content/${id}/preview?device_id=${device.id}&v=${version}-${encodeURIComponent(device.resolution)}-${device.orientation}`,
   getContent: (id: number) => request<{ item: ContentItem }>(`/api/v1/content/${id}`),
   listContent: (params: { kind: string; q: string; favorite: boolean; album: string;
       page: number; perPage: number }, signal: AbortSignal) => {
@@ -408,6 +412,7 @@ export const api = {
 
   // Schedules
   listSchedules: () => request<{ schedules: ScheduleRule[] }>('/api/v1/schedules'),
+  upcomingRuns: () => request<{ runs: UpcomingRun[] }>('/api/v1/schedules/upcoming'),
   createSchedule: (payload: Record<string, unknown>) =>
     request<{ schedule: ScheduleRule }>('/api/v1/schedules', {
       method: 'POST',

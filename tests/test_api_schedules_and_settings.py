@@ -135,3 +135,31 @@ def test_temporary_offline_display_retains_next_rotation(client, app, sample_dev
     rule = client.get("/api/v1/schedules").get_json()["schedules"][0]
     assert rule["enabled"] and rule["next_run_at"] == (clock + timedelta(minutes=104)).isoformat()
     assert send.call_count == 2
+
+
+def test_upcoming_runs_only_send_next_enabled_summary_per_display(client, app, sample_device):
+    from backend.extensions import db
+    from backend.models import Device, ScheduleRule
+
+    assert client.get("/api/v1/schedules/upcoming").get_json() == {"runs": []}
+    with app.app_context():
+        other = Device(friendly_name="Kitchen", address="kitchen.local")
+        db.session.add(other)
+        db.session.flush()
+        other_id = other.id
+        # The local times sort in the opposite order at the end of daylight saving.
+        for device_id, name, when, enabled in [
+            (sample_device, "Late", "2026-10-25T02:05:00+01:00", True),
+            (sample_device, "Early", "2026-10-25T02:55:00+02:00", True),
+            (sample_device, "Paused", "2026-10-24T08:00:00+02:00", False),
+            (other_id, "Breakfast", "2026-10-26T08:00:00+01:00", True),
+        ]:
+            db.session.add(ScheduleRule(
+                name=name, device_id=device_id, next_run_at=when, enabled=enabled,
+                rule_type="playlist", playlist_content_ids=list(range(1, 1001)),
+            ))
+        db.session.commit()
+
+    runs = client.get("/api/v1/schedules/upcoming").get_json()["runs"]
+    assert {row["device_id"]: row["name"] for row in runs} == {sample_device: "Early", other_id: "Breakfast"}
+    assert all(set(row) == {"device_id", "name", "next_run_at"} for row in runs)

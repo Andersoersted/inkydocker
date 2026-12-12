@@ -49,7 +49,7 @@ export function ContentPager({ pager, onNavigate }: {
     go(next)
     onNavigate?.()
   }
-  const button = 'rounded-lg border border-stone-200 bg-white p-2 hover:bg-stone-100 disabled:opacity-40'
+  const button = 'rounded-lg border border-stone-200 bg-surface p-2 hover:bg-stone-100 disabled:opacity-40'
   return (
     <nav aria-label="Content pages" className="flex items-center justify-center gap-4 text-xs text-stone-600">
       <button type="button" className={button} aria-label="Previous page" disabled={page === 1}

@@ -9,7 +9,7 @@ interface CropStudioModalProps {
   devices: Device[]
   initialDeviceId: number | null
   onClose: () => void
-  onUpdated: () => void
+  onUpdated: (savedDeviceId?: number) => void
   onSchedule: (item: ContentItem, deviceId: number) => void
 }
 
@@ -104,7 +104,7 @@ export function CropStudioModal({
         background_color: bgColor,
       })
     }
-    onUpdated()
+    onUpdated(deviceId ?? undefined)
   }
 
   async function handleSave() {
@@ -194,7 +194,7 @@ export function CropStudioModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 p-4 backdrop-blur-xs">
-      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-surface shadow-2xl">
         <div className="flex items-center justify-between border-b border-stone-200 px-6 py-4">
           <div>
             <h2 className="text-lg font-semibold text-stone-900">Display &amp; Crop Studio</h2>
@@ -213,9 +213,9 @@ export function CropStudioModal({
 
         <div className="grid flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-5">
           {/* Left: Interactive Canvas */}
-          <div className="relative flex min-h-[360px] flex-col bg-stone-900 lg:col-span-3">
+          <div className="relative flex min-h-[360px] flex-col bg-stone-950 lg:col-span-3">
             {loading ? (
-              <div className="m-auto text-sm text-stone-300">{error ? 'Crop unavailable' : 'Loading crop…'}</div>
+              <div className="m-auto text-sm text-slate-300">{error ? 'Crop unavailable' : 'Loading crop…'}</div>
             ) : fitMode === 'cover' ? (
               <div className="relative flex-1">
                 <Cropper
@@ -253,7 +253,7 @@ export function CropStudioModal({
             )}
 
             {!loading && fitMode === 'cover' && (
-              <div className="flex items-center gap-4 border-t border-stone-800 bg-stone-950/90 px-5 py-3 text-xs text-stone-300">
+              <div className="flex items-center gap-4 border-t border-stone-800 bg-stone-950/90 px-5 py-3 text-xs text-slate-300">
                 <span>Zoom</span>
                 <input
                   aria-label="Crop zoom"
@@ -300,7 +300,7 @@ export function CropStudioModal({
                   disabled={!!busy}
                   value={deviceId ?? ''}
                   onChange={(e) => setDeviceId(Number(e.target.value))}
-                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                 >
                   {devices.length === 0 && <option value="">No displays configured</option>}
                   {devices.map((d) => (
@@ -319,7 +319,7 @@ export function CropStudioModal({
                     onClick={() => setFitMode('cover')}
                     className={`rounded-xl border px-3 py-2 text-xs font-medium ${
                       fitMode === 'cover'
-                        ? 'border-stone-900 bg-stone-900 text-white'
+                        ? 'border-action bg-action text-on-action'
                         : 'border-stone-200 text-stone-700 hover:bg-stone-50'
                     }`}
                   >
@@ -330,7 +330,7 @@ export function CropStudioModal({
                     onClick={() => setFitMode('contain')}
                     className={`rounded-xl border px-3 py-2 text-xs font-medium ${
                       fitMode === 'contain'
-                        ? 'border-stone-900 bg-stone-900 text-white'
+                        ? 'border-action bg-action text-on-action'
                         : 'border-stone-200 text-stone-700 hover:bg-stone-50'
                     }`}
                   >
@@ -373,7 +373,7 @@ export function CropStudioModal({
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                 />
               </div>
 
@@ -395,7 +395,7 @@ export function CropStudioModal({
                   value={tagsText}
                   onChange={(e) => setDraftTags(e.target.value)}
                   placeholder="nature, mountain, summer"
-                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                 />
               </div>
 
@@ -417,7 +417,7 @@ export function CropStudioModal({
                 type="button"
                 disabled={!deviceId || !canSave}
                 onClick={handleSend}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-stone-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-stone-800 disabled:opacity-50"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-action px-4 py-2.5 text-sm font-medium text-on-action transition hover:bg-action-hover disabled:opacity-50"
               >
                 <Send className="h-4 w-4" />
                 {busy === 'sending' ? 'Sending to Display…' : 'Save & Send to Display'}

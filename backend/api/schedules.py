@@ -82,6 +82,25 @@ def list_schedules():
     return jsonify({"schedules": schedules}), 200
 
 
+@schedules_bp.get("/upcoming")
+def upcoming_runs():
+    """Keep the library independent of playlist sizes and calendar expansion."""
+    rows = db.session.execute(
+        db.select(ScheduleRule.device_id, ScheduleRule.name, ScheduleRule.next_run_at)
+        .where(ScheduleRule.enabled.is_(True)).order_by(ScheduleRule.id)
+    )
+    upcoming = {}
+    for device_id, name, when in rows:
+        run = parse_iso_datetime(when)
+        # Compare instants even across a daylight-saving clock change.
+        if device_id not in upcoming or run.timestamp() < upcoming[device_id][0].timestamp():
+            upcoming[device_id] = (run, name)
+    return jsonify(runs=[
+        dict(device_id=device_id, name=name, next_run_at=run.isoformat())
+        for device_id, (run, name) in upcoming.items()
+    ])
+
+
 @schedules_bp.route("", methods=["POST"])
 def create_schedule():
     data = request.get_json(silent=True) or {}

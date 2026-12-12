@@ -11,6 +11,8 @@ The first useful release puts a photo on a real Inky display, confirms it in the
 
 ## Architecture
 
+The Docker hub runs exclusively on x86-64 (`linux/amd64`), including in Dokploy. ARM builds are only for the display agent. For hub-only changes, reuse the two signed Pi archives in `backend/pi`.
+
 | Component | Responsibility | Boundary |
 |---|---|---|
 | React and TypeScript in `inkydocker/frontend` | Library, Crop Studio, schedules, setup, status and history | Fetch visible data. Refresh changed records after events. |
@@ -104,7 +106,7 @@ Each milestone ends with a demonstration. The effort ranges are planning estimat
 ### 5 · Ship one installable release
 
 - [x] Produce a signed manifest with the agent digest, source revision, target architecture, Python lock and wheels, driver pin, worker interface and protocol version. Verify it during packaging and installation. Keep private signing material outside builds and images.
-- [x] Package both signed agent archives inside the hub, with the same installer for guided SSH and the manual command. Build and test ARM64 and amd64 Docker images. No external publication is required for local testing.
+- [x] Build and test one `linux/amd64` hub image containing both signed Pi archives (`armhf` and `arm64`). Use the same installer for guided SSH and the manual command. No external publication is required for local testing.
 - [x] Support standalone operation as an explicit install mode using the same Rust process and Python worker. Offer authenticated local controls and no hub traffic. Managed mode stays read-only locally. Keep a custom SD image optional.
 - [x] For future releases, stage a verified second version and its virtual environment at the final path. Drain any active refresh, switch the current release atomically, then check agent version, worker and panel probe. An independent watchdog restores the last healthy release if startup fails. Keep keys, receipts and previews separate. Run privileged operations through a restricted helper. Give remote maintenance commands durable IDs and completion reports.
 

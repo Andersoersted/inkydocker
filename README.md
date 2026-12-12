@@ -17,12 +17,12 @@ A clean, modern Docker application for controlling networked e-ink displays (suc
 
 ## Quick Start (Docker)
 
-Use a Linux amd64 or arm64 Docker host. Both images include the signed 32-bit and 64-bit Pi packages. The Pi itself runs its agent under systemd.
+**Build and deploy the hub only for x86-64 (`linux/amd64`).** The same Docker image serves both signed ARM packages to the displays. Each Raspberry Pi runs its agent directly under systemd.
 
 ```bash
 cp .env.example .env
 # Set SECRET_KEY. Configure the dashboard login or a private authenticated proxy.
-docker compose up --build -d
+DOCKER_DEFAULT_PLATFORM=linux/amd64 docker compose up --build -d
 ```
 
 Open [the dashboard](http://localhost:5001). For access from a Pi, use a reachable HTTPS address. Set both `INKY_DASHBOARD_USER` and `INKY_DASHBOARD_PASSWORD` for the built-in login. Leaving both empty delegates protection to your proxy. On an isolated test LAN only, `INKY_ALLOW_HTTP=true` permits cleartext enrollment. HTTP disables remote maintenance.
@@ -74,13 +74,13 @@ Only the selected model downloads from Hugging Face. InkyDocker checks file size
 
 Uploads wait in the background while the model loads. If preparation fails, check the message in Settings and select **Retry**. The queue lives in memory. After a restart, use **Retag All Photos** to reprocess missed uploads or update old AI tags. Retagging keeps manual and Immich album tags. For older photos, the previous AI tags are identified by their generated description.
 
-After upgrading from OpenCLIP, rebuild once with `docker compose up --build -d` to install ONNX Runtime. Subsequent model switches happen in Settings.
+After upgrading from OpenCLIP, rebuild once with `DOCKER_DEFAULT_PLATFORM=linux/amd64 docker compose up --build -d` to install ONNX Runtime. Subsequent model switches happen in Settings.
 
 To activate a model on first install or when upgrading from OpenCLIP, set `AI_INITIAL_MODEL=medium`, `INSTALL_AI=true`, `START_TAGGER_WORKER=true` and `AUTO_TAG_ON_UPLOAD=true`. On later restarts the hub prepares the choice saved in Settings if tagging is enabled. It never queues the existing library automatically. Before adding columns to an existing SQLite database the hub saves a verified copy under `/app/data/backups`. Keep that directory private because backups include connection settings.
 
 ### Optional: Skip AI Tagging Dependencies (Smaller/Faster Build)
 ```bash
-INSTALL_AI=false docker compose up --build -d
+DOCKER_DEFAULT_PLATFORM=linux/amd64 INSTALL_AI=false docker compose up --build -d
 ```
 
 ## Project Structure
@@ -111,18 +111,20 @@ Run `cargo test --locked --manifest-path gateway/Cargo.toml` and `cd frontend &&
 
 ### Refresh runtime dependencies
 
-Docker installs only hash-verified Python wheels. Update `requirements.txt` or `requirements-ml.txt` and run `./lock-requirements.sh` with uv (tested with 0.13.15). The script checks that Python 3.14 on Linux amd64 and arm64 resolves the same base and CPU packages. The optional CUDA lock targets amd64. Review and commit all three locks together. Build both architectures and check the CPU and `INSTALL_AI=false` variants.
+Docker installs only hash-verified Python wheels. Update `requirements.txt` or `requirements-ml.txt` and run `./lock-requirements.sh` with uv (tested with 0.13.15). The script compares Python wheel metadata across platforms without building images. Review the base, CPU and optional CUDA locks together. Build and check the CPU and `INSTALL_AI=false` variants only on `linux/amd64`.
 
 Refresh the Dockerfile manifest digests and the SQLite archive checksum separately. Verify the archive against the [SQLite release checksums](https://www.sqlite.org/download.html) before updating the checksum and version assertion. The runtime has no shell or pip. Use `docker compose logs inkydocker` for diagnostics. Recheck native libraries bundled in wheels as well as the Python package versions. The [render benchmark](benchmarks/README.md) compares Pillow, libvips and Rust.
 
 ## Building a new Pi release
 
-Ordinary Docker builds use the packaged release in `backend/pi`. For changes to the agent, worker, installer or protocol, place `rpiinky`, `inky-node` and `inkydocker` beside each other. On the build machine install Python 3.11+, OpenSSL 3+, Rust, Zig and cargo-zigbuild. Run from this directory
+For hub-only changes, reuse the signed packages in `backend/pi`. Rebuild both Pi packages (`armhf` for 32-bit Pi OS and `arm64` for 64-bit Pi OS) when the agent, worker, installer or shared protocol changes.
+
+Place `rpiinky`, `inky-node` and `inkydocker` beside each other. On the build machine install Python 3.11+, OpenSSL 3+, Rust, Zig and cargo-zigbuild. Run from this directory
 
 ```sh
 rustup target add arm-unknown-linux-gnueabihf aarch64-unknown-linux-gnu
 python3 build_pi_setup.py
-docker compose build
+DOCKER_DEFAULT_PLATFORM=linux/amd64 docker compose build
 ```
 
 Packaging locks the Rust dependencies, checks hashes for the Python wheels and signs a manifest containing both builds. It copies the shared protocol source into `vendor/`. Keep the generated public artifacts, `backend/services/pi_release.json` and protocol together. The Docker build verifies both archives and the signature.

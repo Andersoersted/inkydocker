@@ -3,8 +3,8 @@ import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, Check, CircleCheck, Copy, ExternalLink, LoaderCircle, LockKeyhole, X } from 'lucide-react'
 import { api, type PiIdentity } from '../api/client'
 
-const field = 'mt-1.5 block w-full min-w-0 rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm font-normal text-stone-900 outline-none focus:border-stone-700 focus:ring-2 focus:ring-stone-100'
-const primary = 'inline-flex items-center justify-center gap-2 rounded-xl bg-stone-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-stone-700 disabled:opacity-50'
+const field = 'mt-1.5 block w-full min-w-0 rounded-xl border border-stone-300 bg-surface px-3 py-2.5 text-sm font-normal text-stone-900 outline-none focus:border-stone-700 focus:ring-2 focus:ring-stone-100'
+const primary = 'inline-flex items-center justify-center gap-2 rounded-xl bg-action px-4 py-2.5 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-50'
 const storageKey = 'pi-setup-id'
 const phases = [
   ['waiting', 'Waiting for the Pi'],
