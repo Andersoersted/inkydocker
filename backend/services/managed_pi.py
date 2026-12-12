@@ -127,7 +127,7 @@ class ManualOverride(Exception):
 
 
 def queue_frame(device, frame, title, content_id=None, *, immich_album_id=None, force=True, only_album=None,
-                render_ms=None, scheduled_start=None):
+                render_ms=None, scheduled_start=None, require_idle=False):
     if not 0 < len(frame) <= MAX_FRAME:
         raise ValueError("Prepared image exceeds the 8 MiB frame limit")
     digest = hashlib.sha256(frame).hexdigest()
@@ -135,6 +135,8 @@ def queue_frame(device, frame, title, content_id=None, *, immich_album_id=None, 
     link = _locked_link(device)
     if _geometry(device) != before or (frame.startswith(PNG) and not supports_inks(device)):
         raise ValueError("Display settings changed during rendering. Send again.")
+    if require_idle and (link.history_id or link.refreshing_id or link.maintenance or not link.session_id):
+        raise ValueError("Wait for the display to reconnect and finish its current task.")
     if scheduled_start is not None:
         # Check under the queue lock, including manual jobs already confirmed.
         latest = db.session.scalar(db.select(SendHistory.sent_at).filter_by(

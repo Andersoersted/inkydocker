@@ -1,4 +1,5 @@
 """Simulate the complete photo route without a network or a physical refresh."""
+import hashlib
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
@@ -28,6 +29,74 @@ def setup(client):
     device_id = int(route.split("/")[-1])
     path = "/api/v1/content/" + str(item["id"])
     return key, route, device_id, path, item
+
+
+def test_compare_entire_original_and_unsaved_crop_without_changing_normal_sends(app, client):
+    key, route, device, path, item = setup(client)
+    saved = dict(device_id=device, x=50, y=70, width=900, height=540, photo_profile="vivid")
+    saved_crop = client.put(path + "/crop", json=saved).json["crop"]
+    draft = dict(saved, x=200, photo_profile="enhanced")
+    hub = dict(device_id=device, method="hub", crop=draft)
+    original = dict(device_id=device, method="pimoroni")
+    preview = path + "/compare/preview"
+    send = path + "/compare/send"
+    cached = Path(app.config["MEDIA_FOLDER"]) / "rendered"
+    with patch.object(display_pipeline, "prepare_image_for_device", side_effect=AssertionError):
+        a = client.post(preview, json=original)
+    assert a.status_code == 200 and a.mimetype == "image/png" and a.cache_control.no_store
+    with Image.open(BytesIO(a.data)) as frame:
+        assert frame.size == (800, 480) and frame.mode == "P"
+        # Full 1200x900 RGB ramp, Inky 2.7.1 resize + set_image(0.5), CLEAN -> white.
+        # Matched the AC073TC1A display data bytes on Bookworm and Trixie ARM.
+        assert hashlib.sha256(frame.tobytes()).hexdigest() == (
+            "e1d193648d5ce3418ae600a5b28890852e738b3dbada4de37c402df50ce4a46f")
+    b = client.post(preview, json=hub)
+    assert b.data == client.post(path + f"/preview?device_id={device}", json=draft).data
+    assert a.data != b.data and offer(client, key) is None and not cached.exists()
+    for version, response, label in [(original, a, "Pimoroni Original"), (hub, b, "Hub · Enhanced")]:
+        body = dict(version, digest=response.headers["X-Frame-SHA256"])
+        delivery = client.post(send, json=body)
+        assert delivery.status_code == 200 and delivery.json["history"]["message"] == label
+        job = offer(client, key)
+        assert job["force"] and job["id"] == delivery.json["history"]["delivery_id"]
+        assert client.post(send, json=body).status_code == 409
+        assert confirm(client, key, job) == response.data
+        assert client.get(route + "/preview").data == response.data
+    assert {f.read_bytes() for f in cached.rglob("*.png")} == {a.data, b.data}
+    assert client.get(path + f"/crop?device_id={device}").json["crop"] == saved_crop
+    assert client.get(path).json["item"] == item
+    assert client.post(path + "/send", json={"device_id": device}).status_code == 200
+    normal = confirm(client, key, offer(client, key))
+    assert normal == client.get(path + f"/preview?device_id={device}").data
+    assert normal not in (a.data, b.data)
+
+
+def test_comparison_rejects_stale_preview_and_unavailable_display(client):
+    key, route, device, path, _ = setup(client)
+    original = dict(device_id=device, method="pimoroni")
+    preview = path + "/compare/preview"
+    send = path + "/compare/send"
+    for invalid in [dict(original, method="other"), dict(original, method="hub"),
+                    dict(original, method="hub", crop={"photo_profile": "pimoroni"})]:
+        assert client.post(preview, json=invalid).status_code == 400
+    assert client.put(path + "/crop", json=dict(device_id=device, photo_profile="pimoroni")).status_code == 400
+    a = client.post(preview, json=original)
+    assert client.patch(route, json={"orientation": "portrait"}).status_code == 200
+    assert client.post(send, json=dict(original, digest=a.headers["X-Frame-SHA256"])).status_code == 409
+    assert offer(client, key) is None
+    b = client.post(preview, json=original)
+    body = dict(original, digest=b.headers["X-Frame-SHA256"])
+    assert client.post(send, json=body).status_code == 200
+    raw = confirm(client, key, offer(client, key))
+    upright = Image.open(BytesIO(b.data))
+    assert upright.size == (480, 800)
+    assert upright.transpose(Image.Transpose.ROTATE_270).tobytes() == Image.open(BytesIO(raw)).tobytes()
+    assert rpc(client, key, "disconnect").status_code == 200
+    assert client.post(send, json=body).status_code == 409
+    connect(client, key)
+    assert client.post(preview, json=original).status_code == 400
+    assert client.post(send, json=body).status_code == 400
+    assert offer(client, key) is None
 
 
 def test_native_preview_delivery_cache_and_deletion(app, client):

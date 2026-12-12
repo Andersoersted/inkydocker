@@ -19,7 +19,7 @@ from backend.services.image_processing import (
     prepare_jpeg_for_device,
 )
 from backend.services.photo_frames import (
-    DEFAULT_PROFILE, cached_photo, encode_frame, supports_inks, upright_preview,
+    DEFAULT_PROFILE, cached_photo, encode_frame, pimoroni_original, supports_inks, upright_preview,
 )
 from backend.services.path_helpers import thumb_path_for
 from backend.services.providers import capture_webpage_screenshot, render_widget
@@ -76,14 +76,16 @@ def refresh_content_item(item: ContentItem, target_size: tuple[int, int] = (800,
     return item
 
 
-def _render_frame(item: ContentItem, device: Device, draft: dict | None = None) -> bytes:
-    """Render once in hardware coordinates. Unsaved studio edits never fill the cache."""
+def _render_frame(item: ContentItem, device: Device, draft: dict | None = None, *, cache_draft=False) -> bytes:
+    """Render in hardware coordinates. Cache saved settings and explicit test sends only."""
     media_path = os.path.join(current_app.config["MEDIA_FOLDER"], item.filename)
     crop = draft if draft is not None else get_crop_for_device(item.id, device.id)
     indexed = bool(item.kind == "photo" and device.pi_link and supports_inks(device))
 
     def render():
         if indexed:
+            if crop and crop.get("photo_profile") == "pimoroni":
+                return pimoroni_original(media_path, device.orientation)
             rgb = prepare_image_for_device(media_path, device.resolution, device.orientation, crop)
             return encode_frame(rgb, True, (crop or {}).get("photo_profile", DEFAULT_PROFILE))
         return prepare_jpeg_for_device(
@@ -91,9 +93,17 @@ def _render_frame(item: ContentItem, device: Device, draft: dict | None = None) 
             crop_info=crop, rotate_for_hardware=True, quality=95,
         )
 
-    if item.kind == "photo" and draft is None:
+    if item.kind == "photo" and (draft is None or cache_draft):
         return cached_photo(media_path, device, crop, indexed, render)
     return render()
+
+
+def comparison_frame(item: ContentItem, device: Device, crop: dict | None, *, sending: bool) -> bytes:
+    """None explicitly selects the full original, never the saved crop."""
+    if item.kind != "photo" or not device.pi_link or not supports_inks(device):
+        raise ValueError("Select a photo and a compatible seven-colour display.")
+    draft = crop if crop is not None else {"photo_profile": "pimoroni"}
+    return _render_frame(item, device, draft, cache_draft=sending)
 
 
 def render_preview_bytes(item: ContentItem, device: Device, draft: dict | None = None) -> bytes:

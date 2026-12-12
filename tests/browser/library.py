@@ -123,7 +123,8 @@ def main(tmp):
         else:
             raise TimeoutError("The simulated display did not connect")
         subprocess.run(["node", str(Path(__file__).with_suffix(".cjs")), url, str(mode)], check=True)
-        assert len((tmp / "refreshes").read_text().splitlines()) == 1
+        # One ordinary send and two explicit comparison sends.
+        assert len((tmp / "refreshes").read_text().splitlines()) == 3
 
 
 if __name__ == "__main__":

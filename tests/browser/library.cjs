@@ -224,6 +224,32 @@ async function run(browser) {
   const reopened = await saveCrop()
   assert.deepEqual([reopened.x, reopened.y, reopened.width, reopened.height], [crop.x, 120, 400, 240])
 
+  // Compare the unframed original with the current unsaved draft on one panel.
+  fs.writeFileSync(mode, 'ok')
+  await button('Enhanced').click()
+  await button('Compare with Pimoroni').click()
+  const left = dialog.getByAltText('Pimoroni Original ink preview')
+  const right = dialog.getByAltText('Hub · Enhanced ink preview')
+  const pixels = locator => locator.evaluate(async img => {
+    await img.decode()
+    return Array.from(new Uint8Array(await (await fetch(img.src)).arrayBuffer()))
+  })
+  const unedited = await pixels(left)
+  const enhanced = await pixels(right)
+  assert.notDeepEqual(unedited, enhanced)
+  await snapshot('compare-photos')
+  for (const [name, expected] of [['Pimoroni Original', unedited], ['hub version', enhanced]]) {
+    await button('Send ' + name).click()
+    await dialog.getByText('Refreshing', { exact: true }).waitFor()
+    assert(await button('Send Pimoroni Original').isDisabled())
+    assert(await button('Send hub version').isDisabled())
+    await dialog.getByText('Displayed', { exact: true }).waitFor()
+    assert.deepEqual(Array.from(await (await page.request.get(url + '/api/v1/devices/1/preview')).body()), expected)
+  }
+  await button('Close comparison').click()
+  assert.equal(await button('Enhanced').getAttribute('aria-pressed'), 'true')
+  assert.deepEqual((await (await page.request.get(url + '/api/v1/content/1/crop?device_id=1')).json()).crop, reopened)
+
   // A narrow desktop window still has a mouse. Also exercise the actual
   // touch layout, where actions must work without hovering over the photo.
   const touch = await browser.newPage({ viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true, colorScheme: 'dark' })
@@ -238,6 +264,10 @@ async function run(browser) {
   assert(await tile.getByTitle('Delete').isVisible())
   assert(await touch.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
   await tile.getByTitle('Crop & Edit').tap()
+  await touch.getByRole('button', { name: 'Compare with Pimoroni' }).tap()
+  await touch.getByAltText('Pimoroni Original ink preview').evaluate(img => img.decode())
+  assert(await touch.getByRole('dialog').evaluate(el => el.scrollWidth <= el.clientWidth))
+  await touch.getByLabel('Close comparison').tap()
   await touch.getByLabel('Close crop studio').tap()
 
   // Pause the earlier Advanced fixtures so the album has a free time block.
@@ -308,6 +338,7 @@ async function run(browser) {
   await touch.getByRole('button', { name: 'Cancel' }).tap()
   await touch.close()
   assert.deepEqual(errors, [])
+  console.log('PASS Pimoroni Original and hub comparison, matched both deliveries, saved crop unchanged, mobile layout')
   console.log('PASS drag album, shuffle, weekly repeat, duplicate time, swap, keyboard, undo, month, restore one date and touch picker')
   console.log('PASS 5,000 photos, idle, paging, SSE reconnect, album, favorites, room and Pi views, crop zoom/drag/restore, ordered rotation, live delivery, unchanged and failed refresh, touch controls')
 }

@@ -117,6 +117,11 @@ export interface CropConfig {
   photo_profile: 'natural' | 'enhanced' | 'vivid'
 }
 
+export type PhotoDraft = Omit<CropConfig, 'id' | 'content_id' | 'device_id'>
+export type PhotoComparison = { device_id: number } & (
+  { method: 'pimoroni' } | { method: 'hub'; crop: PhotoDraft }
+)
+
 export interface PlanSlot {
   start: string
   title: string
@@ -370,6 +375,19 @@ export const api = {
   },
 
   // Content
+  previewComparison: async (id: number, version: PhotoComparison, signal: AbortSignal) => {
+    const response = await fetch(`/api/v1/content/${id}/compare/preview`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(version), signal,
+    })
+    const digest = response.headers.get('X-Frame-SHA256')
+    if (!response.ok || !digest) throw new Error('Could not prepare the comparison. Reopen this photo to retry.')
+    return { blob: await response.blob(), digest }
+  },
+  sendComparison: (id: number, version: PhotoComparison, digest: string) =>
+    request<{ history: SendHistoryRow }>(`/api/v1/content/${id}/compare/send`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...version, digest }),
+    }),
+
   previewUrl: (id: number, device: Device, version: number) =>
     `/api/v1/content/${id}/preview?device_id=${device.id}&v=${version}-${encodeURIComponent(device.resolution)}-${device.orientation}-${device.capabilities.includes('ac073tc1a-png-v1') ? 'ink' : 'rgb'}`,
   previewCrop: async (id: number, deviceId: number, body: string, signal: AbortSignal) => {

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import Cropper, { type Area } from 'react-easy-crop'
-import { Calendar, Check, Heart, RefreshCw, Send, Sparkles, X } from 'lucide-react'
-import { api, type ContentItem, type CropConfig, type Device } from '../api/client'
+import { Calendar, Check, Columns2, Heart, RefreshCw, Send, Sparkles, X } from 'lucide-react'
+import { api, type ContentItem, type CropConfig, type Device, type PhotoDraft } from '../api/client'
 import { DeliveryStatus } from './DeliveryStatus'
+import { PhotoComparisonDialog } from './PhotoComparisonDialog'
 
 interface CropStudioModalProps {
   item: ContentItem
@@ -41,6 +42,7 @@ export function CropStudioModal({
   const [previewing, setPreviewing] = useState(false)
   const [preview, setPreview] = useState<string>()
   const [previewError, setPreviewError] = useState(false)
+  const [comparison, setComparison] = useState<PhotoDraft>()
 
   const [title, setTitle] = useState(item.title)
   const [draftTags, setDraftTags] = useState<string | null>(null)
@@ -60,7 +62,7 @@ export function CropStudioModal({
   const [adjusted, setAdjusted] = useState(false)
   const loading = loadedDevice !== deviceId
   const canSave = !busy && !loading && (fitMode === 'contain' || !!croppedPixels)
-  const inks = item.kind === 'photo' && activeDevice?.managed &&
+  const inks = item.kind === 'photo' && activeDevice?.managed && activeDevice.resolution === '800x480' &&
     activeDevice.capabilities.includes('ac073tc1a-png-v1')
   // Keep the source coordinates until the user actually adjusts the frame.
   const pixels = adjusted ? croppedPixels : initialPixels ?? croppedPixels
@@ -98,6 +100,7 @@ export function CropStudioModal({
     if (!deviceId) return
     let cancelled = false
     setLoadedDevice(null)
+    setComparison(undefined)
     setPreviewing(false)
     setError(null)
     setToast(null)
@@ -425,6 +428,10 @@ export function CropStudioModal({
                     {profile === 'natural' ? 'Original tones with no sharpening.' :
                       profile === 'enhanced' ? 'Gentle contrast and sharper detail.' : 'Stronger colour and contrast.'}
                   </p>
+                  <button type="button" disabled={!canSave} onClick={() => setComparison(cropSettings)}
+                    className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-stone-300 px-3 py-2.5 text-xs font-semibold text-action hover:bg-tint disabled:opacity-50">
+                    <Columns2 className="size-4" /> Compare with Pimoroni
+                  </button>
                 </fieldset>
               )}
               <div className="border-t border-stone-200 pt-4">
@@ -516,6 +523,10 @@ export function CropStudioModal({
           </div>
         </div>
       </div>
+      {comparison && inks && activeDevice && (
+        <PhotoComparisonDialog item={item} device={activeDevice} crop={comparison}
+          onClose={() => setComparison(undefined)} onSent={onUpdated} />
+      )}
     </div>
   )
 }
