@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { DayPlanner } from '../components/DayPlanner'
+import type { LocalAlbum } from '../api/client'
 import {
   Calendar,
   Clock,
@@ -48,7 +50,29 @@ function ruleBadge(rule: ScheduleRule): string {
   return rule.rule_type.charAt(0).toUpperCase() + rule.rule_type.slice(1)
 }
 
-export function SchedulePage({ devices, schedules, initialDeviceId, onOpenNew, onChanged }: SchedulePageProps) {
+export function SchedulePage(props: SchedulePageProps & {
+  onOpenAdd: () => void
+  initialAlbum?: LocalAlbum
+  onAlbumHandled: () => void
+}) {
+  const advanced = useRef<HTMLDetailsElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [selected, setSelected] = useState(props.initialDeviceId)
+  const displayId = props.devices.find(d => d.id === selected)?.id ?? props.devices[0]?.id
+  return <div className="space-y-5">
+    <DayPlanner key={displayId} {...props} displayId={displayId} onSelectDisplay={setSelected} onAdvanced={() => {
+      setExpanded(true)
+      advanced.current?.scrollIntoView({ block: 'start' })
+    }} />
+    <details ref={advanced} className="scroll-mt-32 text-stone-700" open={expanded}
+      onToggle={event => setExpanded(event.currentTarget.open)}>
+      <summary className="mb-4 py-2 text-sm font-medium">Advanced schedules{props.schedules.length ? ' (' + props.schedules.length + ')' : ''}</summary>
+      {expanded && <AdvancedSchedules key={displayId} {...props} initialDeviceId={displayId} />}
+    </details>
+  </div>
+}
+
+function AdvancedSchedules({ devices, schedules, initialDeviceId, onOpenNew, onChanged }: SchedulePageProps) {
   const { data: albums } = useImmichAlbums(schedules.some(rule => !!rule.immich_album_id))
   const albumSources = new Map(albums?.map(album => [
     album.immich_album_id,

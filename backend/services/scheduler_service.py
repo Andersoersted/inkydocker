@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import random
+import re
 from datetime import datetime, timedelta, timezone
 
 from threading import Event, Thread
@@ -10,6 +12,7 @@ from threading import Event, Thread
 from backend.extensions import db
 from backend.models import ContentItem, Device, ImmichAlbum, ImmichAsset, ScheduleRule, SendHistory
 from backend.services import managed_pi
+from backend.services.day_plan import Calendar
 from backend.services.device_client import (
     DeviceCommunicationError,
     check_device_online,
@@ -21,6 +24,32 @@ from backend.services.time_blocks import in_same_window, next_in_block
 from backend.services.time_helpers import compute_next_run, get_timezone, now_local, parse_iso_datetime
 
 logger = logging.getLogger("inkydocker.scheduler")
+
+
+def _ordered_album(rule: ScheduleRule, stmt) -> ContentItem | None:
+    # Stored filenames are generated. Sort the Immich originals, including
+    # numbered names like IMG_2 and IMG_10, and resolve ties by stable local ID.
+    rows = db.session.execute(stmt.with_only_columns(
+        ContentItem.id, ImmichAsset.original_filename, ContentItem.title,
+        maintain_column_froms=True,
+    )).all()
+    if not rows:
+        return None
+    last = rule.last_playlist_content_id
+    if rule.playlist_order == "shuffle":
+        ids = {row.id for row in rows}
+        remaining = ids.difference(rule.shuffle_seen or [])
+        if not remaining:
+            remaining = ids - {last} or ids
+        chosen = random.choice(sorted(remaining))
+    else:
+        def by_name(row):
+            name = (row.original_filename or row.title).casefold()
+            return [int(s) if i % 2 else s for i, s in enumerate(re.split(r"(\d+)", name))], row.id
+
+        ids = [row.id for row in sorted(rows, key=by_name)]
+        chosen = ids[(ids.index(last) + 1) % len(ids)] if last in ids else ids[0]
+    return db.session.get(ContentItem, chosen)
 
 
 def _pick_next_playlist_item(rule: ScheduleRule) -> ContentItem | None:
@@ -36,6 +65,8 @@ def _pick_next_playlist_item(rule: ScheduleRule) -> ContentItem | None:
             ImmichAlbum.immich_album_id == rule.immich_album_id,
             ImmichAlbum.enabled.is_(True),
         )
+        if rule.playlist_order:
+            return _ordered_album(rule, stmt)
         # Continue from the last ID even if that photo left the album. Only
         # load the next photo, wrapping around after the highest remaining ID.
         if rule.last_playlist_content_id is not None:
@@ -70,6 +101,9 @@ def _pick_next_playlist_item(rule: ScheduleRule) -> ContentItem | None:
 
 
 def _advance_rule(rule: ScheduleRule, now: datetime) -> None:
+    if rule.plan_id:
+        Calendar(rule.device_id).advance(rule, now + timedelta(microseconds=1))
+        return
     try:
         base = parse_iso_datetime(rule.next_run_at)
     except ValueError:
@@ -163,6 +197,9 @@ def execute_schedule_rule(rule: ScheduleRule) -> dict:
         rule.last_message = f"Queued {item.title}" if device.pi_link else f"Sent {item.title}"
         if rule.rule_type == "playlist":
             rule.last_playlist_content_id = item.id
+            if rule.playlist_order == "shuffle":
+                seen = rule.shuffle_seen or []
+                rule.shuffle_seen = [item.id] if item.id in seen else [*seen, item.id]
 
         _advance_rule(rule, now)
         db.session.commit()
@@ -199,7 +236,15 @@ def run_due_schedules(app) -> int:
                 # Another rule can wake the scheduler during this rule's backoff.
                 if now < parse_iso_datetime(rule.last_run_at) + timedelta(seconds=30):
                     continue
-            if rule.time_block and not in_same_window(rule.time_block, due_dt, now):
+            if rule.plan_id:
+                calendar = Calendar(rule.device_id)
+                if not calendar.current(rule, due_dt, now):
+                    calendar.advance(rule, now.replace(second=0, microsecond=0))
+                    db.session.commit()
+                    if not rule.enabled:
+                        continue
+                    due_dt = parse_iso_datetime(rule.next_run_at)
+            elif rule.time_block and not in_same_window(rule.time_block, due_dt, now):
                 # A restart or resume must not replay a block that already closed.
                 due_dt = next_in_block(
                     rule.time_block, now.replace(second=0, microsecond=0), rule.interval_minutes

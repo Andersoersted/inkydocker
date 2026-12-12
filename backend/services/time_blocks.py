@@ -37,7 +37,7 @@ def _windows(block: TimeBlock, reference: datetime) -> Iterator[tuple[datetime, 
         if day.weekday() in block["days"]:
             yield (
                 datetime.combine(day, start, reference.tzinfo),
-                datetime.combine(day + timedelta(days=end < start), end, reference.tzinfo),
+                datetime.combine(day + timedelta(days=end <= start), end, reference.tzinfo),
             )
 
 

@@ -54,6 +54,29 @@
 }
 
 @layer components {
+  .planner [data-highlight="true"] {
+    outline: 2px dashed var(--color-action);
+    background: var(--color-tint);
+    color: var(--color-action);
+  }
+  .planner .plan-row {
+    display: flex;
+    align-items: center;
+    gap: clamp(.5rem, 2vw, 1.25rem);
+    width: 100%;
+    text-align: left;
+    padding: 1rem .25rem;
+    font-size: .9375rem;
+  }
+  .planner .plan-row:hover { background: var(--color-stone-50); }
+  .planner .plan-row[draggable="true"] { cursor: grab; user-select: none; }
+  .planner .plan-row[data-moving="true"] { cursor: grabbing; opacity: .5; }
+  .planner .plan-row[data-highlight="true"] { background: var(--color-tint); }
+  .planner .plan-row time {
+    color: var(--color-action);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
   .ink-logo { position: relative; display: inline-block; width: 33px; height: 31px; }
   .ink-logo i {
     position: absolute; width: 25px; height: 20px; bottom: 2px; right: 0; border-radius: 4px;

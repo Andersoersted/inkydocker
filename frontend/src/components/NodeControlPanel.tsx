@@ -175,6 +175,14 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
     setNotice({ type, text })
   }
 
+  function updateConfirmation() {
+    const name = `“${liveDevice.friendly_name}”`
+    if (!device.managed) return `Update the display software on ${name} now?`
+    if (current) return `Check whether ${name} is still up to date?`
+    const when = isOnline ? 'now' : 'when it reconnects'
+    return `Update the display software on ${name} ${when}?\n\nYour current image will stay on screen while the display app restarts.`
+  }
+
   async function handleAction(action: NodeAction, confirmText?: string) {
     if (confirmText && !confirm(confirmText)) return
     setBusyAction(action)
@@ -554,12 +562,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                   <button
                     type="button"
                     disabled={busyAction !== null || maintenanceDisabled || !!liveDevice.maintenance}
-                    onClick={() =>
-                      handleAction(
-                        'update',
-                        `Install the tested display update on ${liveDevice.friendly_name}?`,
-                      )
-                    }
+                    onClick={() => handleAction('update', updateConfirmation())}
                     className="flex items-center justify-center gap-1.5 rounded-xl border border-stone-200 px-3 py-2.5 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
                   >
                     <Download className="h-3.5 w-3.5" />

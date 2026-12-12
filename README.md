@@ -46,7 +46,15 @@ Uncomment the `browserless` service in `docker-compose.yml` (or point **Settings
 
 ### Plan a display
 
-In **Schedule → New Schedule**, choose a display and **Single photo**, **Webpage or widget**, or **Photo Rotation**. Add content in the Library first. Select a first date, start and end times, and the weekdays when the block opens. A block crossing midnight belongs to its start day. Blocks on the same display can touch but cannot overlap. **Edit timing** changes the interval or window. **Standalone** retains the older one-time and recurring schedules.
+In **Schedule**, choose the display and a day. Drag a photo, widget, page or subscribed album from the library onto the day and set its start time. You can also click an item or tap **Choose from library**. Use **Add** to import photos or create a widget. Drop onto an existing row to replace it at the same time.
+
+- Drag one scheduled item onto another to swap their places. The times stay fixed. On touchscreens, drag the grip at the right. With a keyboard, use **Alt + ↑** or **Alt + ↓**. Choose **Undo** to reverse the swap.
+- A photo, widget or page stays on the display until the next change. An album changes photos every three hours by default. **Numeric** sorts original filenames so 2.jpg comes before 10.jpg. **Shuffle** cycles through the available photos before repeating.
+- A 09:00 album followed by an 18:00 photo changes at 09:00, 12:00 and 15:00. The last album of a one-off day stops rotating at midnight and leaves the last photo on screen. When the same weekly plan continues the next day, rotation continues until its first entry.
+- Edits affect only the selected date. **Repeat weekly** applies the whole day to selected weekdays from that date. Other one-off dates stay in place. **Restore usual plan** undoes a date exception. To stop a weekly plan, remove the day's last entry and choose **Clear weekdays…**.
+- **Week** shows the seven daily lists. **Month** highlights one-off dates. Select a day to edit it or drop an item onto a date.
+
+Open **Advanced schedules → New Schedule** for explicit time blocks and standalone rules. These run independently of the day planner. A block crossing midnight belongs to its start day. Blocks on the same display can touch but cannot overlap. **Edit timing** changes the interval or window.
 
 - A single photo is sent once at the start. In gaps the screen keeps its last image. No blank or reset command is sent.
 - For a webpage or widget, choose a refresh at the start or an interval. Keep **Refresh before sending** checked for current headlines or weather. The last usable capture is kept if a refresh fails.
@@ -57,10 +65,10 @@ In **Schedule → New Schedule**, choose a display and **Single photo**, **Webpa
 1. Open **Settings → Immich Album Sync**. Enter the server URL and a read-only key with `album.read`, `asset.read`, `asset.view` and, for originals, [`asset.download`](https://github.com/immich-app/immich/blob/main/server/src/controllers/asset-media.controller.ts). Choose **Original** to preserve the downloaded files, including their metadata. **Preview** uses smaller copies.
 2. Select **Test & Load Albums**, then **Subscribe**. InkyDocker copies photos into a local album with the same name. Videos are skipped. A photo in several albums uses one local file.
 3. In **Library**, select the display and open the album. To adjust framing, open a photo and choose **Save Only** for that display. Cropping and resizing happen at display time. The local original stays intact.
-4. Choose **Rotate album** and set the timing. Leave **Favorites only** off to rotate every photo. You can also use **Schedule → New Schedule → Photo Rotation → Immich album**.
+4. Choose **Rotate album**, set the time, interval and order, then choose **Add to day**. For a favorites filter, use **Schedule → Advanced schedules → New Schedule → Photo Rotation → Immich album**.
 5. Add or remove photos in Immich. After a successful sync, the next scheduled refresh uses the current album. The rotation follows the album through renames. Albums with identical names stay separate.
 
-New installations check for changes every 15 minutes. Existing hubs keep their saved interval. Set **Auto-Sync Interval** to zero for manual sync. Use **Sync now** in Library for one album or **Sync All Now** in Settings for all subscriptions. To display the next photo immediately after syncing, use **Run Now** on the schedule. The default rotation interval is two hours.
+New installations check for changes every 15 minutes. Existing hubs keep their saved interval. Set **Auto-Sync Interval** to zero for manual sync. Use **Sync now** in Library for one album or **Sync All Now** in Settings for all subscriptions. Advanced schedules also offer **Run Now** to display the next photo immediately after syncing.
 
 InkyDocker only reads from Immich. On Immich 3 it checks all pages against the album count before making changes. Failed listings keep the last local album available. Failed downloads defer removals. When a confirmed empty album reaches its next scheduled refresh, InkyDocker clears its own last image and waits for photos to return. A queued album photo removed before the managed Pi collects it is cancelled.
 

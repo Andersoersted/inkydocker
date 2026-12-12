@@ -14,6 +14,7 @@ from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 _TOPICS = {
+    "schedule_plans": "schedules",
     "devices": "devices", "pi_links": "devices", "send_history": "devices",
     "content_items": "content", "crop_configs": "content", "schedule_rules": "schedules",
     "immich_albums": "immich", "immich_assets": "immich", "app_settings": "ai-status",

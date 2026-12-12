@@ -12,17 +12,20 @@ import { SchedulePage } from './pages/SchedulePage'
 import { SettingsPage } from './pages/SettingsPage'
 
 type Page = 'library' | 'schedule' | 'displays' | 'settings'
-type ScheduleTarget = { deviceId?: number; item?: ContentItem; album?: LocalAlbum }
+type ScheduleTarget = { deviceId?: number; item?: ContentItem }
 
 export default function App() {
   const queryClient = useQueryClient()
   const live = useDashboardEvents()
-  const [{ page, deviceId }, setRoute] = useState<{ page: Page; deviceId?: number }>({ page: 'library' })
+  const [{ page, deviceId }, setRoute] = useState<{ page: Page; deviceId?: number }>({
+    page: window.location.hash === '#schedule' ? 'schedule' : 'library',
+  })
   const [selectedDeviceId, setSelectedDeviceId] = useState<number | null>(null)
 
   const [showAddModal, setShowAddModal] = useState(false)
   const [cropItem, setCropItem] = useState<ContentItem | null>(null)
   const [scheduleTarget, setScheduleTarget] = useState<ScheduleTarget>()
+  const [planAlbum, setPlanAlbum] = useState<LocalAlbum>()
 
   const devicesQuery = useQuery({
     queryKey: ['devices'],
@@ -60,6 +63,7 @@ export default function App() {
   const activeDeviceId = devices.some(d => d.id === selectedDeviceId) ? selectedDeviceId : devices[0]?.id ?? null
 
   function navigate(page: Page, deviceId?: number) {
+    if (page !== 'schedule') setPlanAlbum(undefined)
     if (page === 'library' && deviceId) setSelectedDeviceId(deviceId)
     setRoute({ page, deviceId })
     window.scrollTo(0, 0)
@@ -115,7 +119,10 @@ export default function App() {
             onSelectDevice={setSelectedDeviceId}
             onOpenAdd={() => setShowAddModal(true)}
             onOpenCrop={(item) => setCropItem(item)}
-            onRotateAlbum={album => setScheduleTarget({ album })}
+            onRotateAlbum={album => {
+              setPlanAlbum(album)
+              navigate('schedule', activeDeviceId ?? undefined)
+            }}
             onGoToDisplays={() => navigate('displays')}
             onGoToSchedule={id => navigate('schedule', id)}
             onRefreshAll={() => invalidate('immich-subscriptions', 'content', 'ai-status')}
@@ -125,7 +132,10 @@ export default function App() {
           <SchedulePage
             key={deviceId ?? 'all'}
             devices={devices}
-            initialDeviceId={deviceId}
+            initialDeviceId={deviceId ?? activeDeviceId ?? undefined}
+            initialAlbum={planAlbum}
+            onAlbumHandled={() => setPlanAlbum(undefined)}
+            onOpenAdd={() => setShowAddModal(true)}
             schedules={schedules}
             onOpenNew={id => setScheduleTarget({ deviceId: id })}
             onChanged={() => invalidate('schedules', 'devices')}
@@ -165,13 +175,9 @@ export default function App() {
         <ScheduleModal
           devices={devices}
           preselectedItem={scheduleTarget.item}
-          preselectedAlbum={scheduleTarget.album}
           preselectedDeviceId={scheduleTarget.deviceId ?? activeDeviceId}
           onClose={() => setScheduleTarget(undefined)}
-          onCreated={() => {
-            invalidate('schedules')
-            if (scheduleTarget.album) navigate('schedule')
-          }}
+          onCreated={() => invalidate('schedules')}
         />
       )}
     </div>

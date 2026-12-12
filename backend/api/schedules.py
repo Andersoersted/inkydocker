@@ -8,6 +8,7 @@ from flask import Blueprint, jsonify, request
 
 from backend.extensions import db
 from backend.models import ContentItem, Device, ImmichAlbum, ScheduleRule
+from backend.services.day_plan import overlaps_advanced
 from backend.services.time_blocks import blocks_overlap, next_in_block, validate_block
 from backend.services.scheduler_service import execute_schedule_rule
 from backend.services.time_helpers import compute_next_run, first_runs_by_day, parse_iso_datetime
@@ -62,14 +63,17 @@ def _validate_plan(rule: ScheduleRule) -> None:
             db.select(ScheduleRule).filter_by(device_id=rule.device_id, enabled=True)
         )
         for other in existing:
-            if other.id != rule.id and other.time_block and blocks_overlap(rule.time_block, other.time_block):
+            if other.id == rule.id or not other.time_block:
+                continue
+            if (overlaps_advanced(other, rule.time_block) if other.plan_id
+                    else blocks_overlap(rule.time_block, other.time_block)):
                 raise ValueError(f'This block overlaps “{other.name}” on the same display.')
 
 
 @schedules_bp.route("", methods=["GET"])
 def list_schedules():
     rules = db.session.scalars(
-        db.select(ScheduleRule).order_by(ScheduleRule.next_run_at.asc())
+        db.select(ScheduleRule).filter_by(plan_id=None).order_by(ScheduleRule.next_run_at.asc())
     ).all()
     schedules = []
     for rule in rules:
@@ -168,7 +172,7 @@ def create_schedule():
 @schedules_bp.route("/<int:schedule_id>", methods=["PATCH"])
 def update_schedule(schedule_id: int):
     rule = db.session.get(ScheduleRule, schedule_id)
-    if not rule:
+    if not rule or rule.plan_id:
         return jsonify({"error": "Schedule not found"}), 404
 
     data = request.get_json(silent=True) or {}
@@ -221,7 +225,7 @@ def update_schedule(schedule_id: int):
 @schedules_bp.route("/<int:schedule_id>", methods=["DELETE"])
 def delete_schedule(schedule_id: int):
     rule = db.session.get(ScheduleRule, schedule_id)
-    if not rule:
+    if not rule or rule.plan_id:
         return jsonify({"error": "Schedule not found"}), 404
     db.session.delete(rule)
     db.session.commit()
@@ -231,7 +235,7 @@ def delete_schedule(schedule_id: int):
 @schedules_bp.route("/<int:schedule_id>/run", methods=["POST"])
 def run_schedule_now(schedule_id: int):
     rule = db.session.get(ScheduleRule, schedule_id)
-    if not rule:
+    if not rule or rule.plan_id:
         return jsonify({"error": "Schedule not found"}), 404
     result = execute_schedule_rule(rule)
     status_code = 200 if result["status"] in ("success", "waiting") else 502
@@ -241,7 +245,7 @@ def run_schedule_now(schedule_id: int):
 @schedules_bp.route("/<int:schedule_id>/skip", methods=["POST"])
 def skip_schedule(schedule_id: int):
     rule = db.session.get(ScheduleRule, schedule_id)
-    if not rule:
+    if not rule or rule.plan_id:
         return jsonify({"error": "Schedule not found"}), 404
     if rule.rule_type == "once":
         return jsonify({"error": "Cannot skip a one-time schedule"}), 400

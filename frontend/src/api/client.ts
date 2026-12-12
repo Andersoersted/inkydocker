@@ -117,6 +117,30 @@ export interface CropConfig {
   photo_profile: 'natural' | 'enhanced' | 'vivid'
 }
 
+export interface PlanSlot {
+  start: string
+  title: string
+  thumbnail: string | null
+  content_id: number | null
+  album: string | null
+  minutes: number | null
+  order: 'numeric' | 'shuffle' | null
+  error?: string | null
+}
+
+export interface DayPlan {
+  id: number
+  weekdays: number[]
+  slots: PlanSlot[]
+}
+
+export interface PlanCalendar {
+  now: string
+  timezone: string
+  days: Record<string, number | null>
+  plans: Record<number, DayPlan>
+}
+
 export interface ScheduleRule {
   id: number
   name: string
@@ -419,6 +443,13 @@ export const api = {
     }),
 
   // Schedules
+  calendar: (device: number, date: string) =>
+    request<PlanCalendar>(`/api/v1/schedules/plan/${device}` + (date ? `?date=${date}` : '')),
+  saveDay: (device: number, changes: {
+    date: string; previous: number | null; slots?: PlanSlot[]; weekdays?: number[]; restore?: boolean; swap?: string[]
+  }) => request<{ saved: boolean; plan_id: number | null }>(`/api/v1/schedules/plan/${device}`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes),
+  }),
   listSchedules: () => request<{ schedules: ScheduleRule[] }>('/api/v1/schedules'),
   upcomingRuns: () => request<{ runs: UpcomingRun[] }>('/api/v1/schedules/upcoming'),
   createSchedule: (payload: Record<string, unknown>) =>

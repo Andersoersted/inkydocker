@@ -1,0 +1,206 @@
+"""One calendar for the display planner. Each edit replaces a complete day atomically."""
+
+from __future__ import annotations
+
+from datetime import date, time, timedelta
+
+from flask import Blueprint, jsonify, request
+
+from backend.extensions import db
+from backend.models import ContentItem, Device, ImmichAlbum, ScheduleRule
+from backend.models.schedule import SchedulePlan
+from backend.services.day_plan import Calendar, DAY, overlaps_advanced
+from backend.services.time_helpers import now_local, parse_iso_datetime
+
+plans_bp = Blueprint("api_plans", __name__, url_prefix="/api/v1/schedules/plan")
+
+
+def _day(raw) -> date:
+    if not isinstance(raw, str):
+        raise ValueError("Choose a date")
+    day = date.fromisoformat(raw)
+    if not 1900 <= day.year <= 9998 or raw != day.isoformat():
+        raise ValueError("Choose a valid date")
+    return day
+
+
+def _entry(rule: ScheduleRule):
+    return {
+        "start": rule.time_block["start"],
+        "content_id": rule.content_id,
+        "album": rule.immich_album_id,
+        "title": rule.content.title if rule.content else rule.name,
+        "thumbnail": rule.content.to_dict()["thumbnail_url"] if rule.content else None,
+        "minutes": rule.interval_minutes,
+        "order": rule.playlist_order,
+        "error": rule.last_message if rule.last_status in ("error", "waiting") else None,
+    }
+
+
+@plans_bp.get("/<int:device_id>")
+def get_plan(device_id):
+    if not db.session.get(Device, device_id):
+        return jsonify(error="Display not found"), 404
+    now = now_local()
+    try:
+        anchor = _day(request.args.get("date", now.date().isoformat()))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    first = anchor.replace(day=1)
+    monday = first - DAY * first.weekday()
+    calendar = Calendar(device_id)
+    days = {}
+    plans = {}
+    for offset in range(42):
+        day = monday + DAY * offset
+        plan = calendar.on(day)
+        days[day.isoformat()] = plan.id if plan else None
+        if plan and plan.id not in plans:
+            plans[plan.id] = dict(id=plan.id, weekdays=plan.weekdays,
+                                  slots=[_entry(rule) for rule in plan.rules])
+    return jsonify(days=days, plans=plans, now=now.isoformat(), timezone=str(now.tzinfo))
+
+
+def _clock(entry) -> str:
+    if not isinstance(entry, dict) or not isinstance(entry.get("start"), str):
+        raise ValueError("Choose a start time")
+    start = entry["start"]
+    if time.fromisoformat(start).strftime("%H:%M") != start:
+        raise ValueError("Use HH:MM for the start time")
+    return start
+
+
+def _build(plan, day, entries):
+    if not isinstance(entries, list):
+        raise ValueError("Choose items for this day")
+    entries = sorted(entries, key=_clock)
+    if len(set(map(_clock, entries))) != len(entries):
+        raise ValueError("Two items cannot start at the same time")
+    for i, entry in enumerate(entries):
+        clock = entry["start"]
+        end = entries[i+1]["start"] if i+1 < len(entries) else "00:00"
+        block = dict(first_date=plan.first_date, start=clock, end=end,
+                     days=plan.weekdays or [day.weekday()])
+        rule = ScheduleRule(device_id=plan.device_id, time_block=block,
+                            next_run_at=f"{plan.first_date}T{clock}", refresh_before_send=True)
+        album_id = entry.get("album")
+        if album_id is not None:
+            if not isinstance(album_id, str) or not album_id or entry.get("content_id") is not None:
+                raise ValueError("Choose a single photo source")
+            album = db.session.scalar(db.select(ImmichAlbum).filter_by(
+                immich_album_id=album_id, enabled=True))
+            if not album:
+                raise ValueError("Select an active Immich album")
+            minutes = entry.get("minutes", 180)
+            order = entry.get("order", "numeric")
+            if type(minutes) is not int or not 5 <= minutes <= 1440:
+                raise ValueError("Choose an interval from 5 minutes to 24 hours")
+            if order not in ("numeric", "shuffle"):
+                raise ValueError("Choose numeric order or shuffle")
+            rule.name = album.name[:128]
+            rule.immich_album_id = album_id
+            rule.rule_type = "playlist"
+            rule.interval_minutes = minutes
+            rule.playlist_order = order
+        else:
+            item_id = entry.get("content_id")
+            item = db.session.get(ContentItem, item_id) if type(item_id) is int else None
+            if not item:
+                raise ValueError("Select an item from the library")
+            rule.name = item.title[:128]
+            rule.rule_type = "daily"
+            rule.content_id = item.id
+        plan.rules.append(rule)
+
+
+def _check_blocks(plan):
+    legacy = db.session.scalars(db.select(ScheduleRule).filter_by(
+        device_id=plan.device_id, enabled=True, plan_id=None))
+    for other in legacy:
+        if not other.time_block:
+            continue
+        for rule in plan.rules:
+            if overlaps_advanced(rule, other.time_block):
+                raise ValueError(f'This overlaps “{other.name}”. Edit its timing under Advanced schedules.')
+
+
+def _swap_slots(current, times):
+    """Keep the times in place and exchange the two sources, including album state."""
+    entries = [_entry(rule) for rule in current.rules] if current else []
+    by_time = {entry["start"]: entry for entry in entries}
+    if (not isinstance(times, list) or len(times) != 2 or times[0] == times[1]
+            or any(not isinstance(t, str) or t not in by_time for t in times)):
+        raise ValueError("Choose two different items on this day")
+    a, b = times
+    by_time[a]["start"], by_time[b]["start"] = b, a
+    return entries, {a: b, b: a}
+
+
+@plans_bp.put("/<int:device_id>")
+def save_plan(device_id):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="Expected a day plan"), 400
+    try:
+        day = _day(data.get("date"))
+        weekdays = data.get("weekdays", [])
+        if not isinstance(weekdays, list) or any(type(d) is not int or d not in range(7) for d in weekdays):
+            raise ValueError("Choose valid weekdays")
+        # Serialize the version check with the write, including the first edit
+        # of an empty day from two different browser tabs.
+        if db.engine.dialect.name == "sqlite":
+            db.session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        if not db.session.get(Device, device_id):
+            db.session.rollback()
+            return jsonify(error="Display not found"), 404
+        calendar = Calendar(device_id)
+        current = calendar.on(day)
+        if data.get("previous") != (current.id if current else None):
+            db.session.rollback()
+            return jsonify(error="This day changed. Reopen it before saving."), 409
+        override = calendar.dates.get(day)
+        if "swap" in data and (weekdays or "slots" in data or data.get("restore")):
+            raise ValueError("Swap two items before changing the rest of the plan")
+        if data.get("restore") is True:
+            if not override:
+                raise ValueError("This date already uses its usual plan")
+            db.session.delete(override)
+        else:
+            plan = SchedulePlan(device_id=device_id, first_date=day.isoformat(), weekdays=sorted(set(weekdays)))
+            entries, origins = (_swap_slots(current, data["swap"]) if "swap" in data
+                                else (data.get("slots"), {}))
+            _build(plan, day, entries)
+            _check_blocks(plan)
+            for rule in plan.rules:
+                if current and rule.immich_album_id:
+                    start = rule.time_block["start"]
+                    old = next((r for r in current.rules if r.immich_album_id == rule.immich_album_id
+                                and r.time_block["start"] == origins.get(start, start)
+                                and r.playlist_order == rule.playlist_order), None)
+                    if old:
+                        rule.last_playlist_content_id = old.last_playlist_content_id
+                        rule.shuffle_seen = old.shuffle_seen
+            db.session.add(plan)
+            if override and (not weekdays or day.weekday() in weekdays):
+                db.session.delete(override)
+        existing = {rule for p in calendar.plans for rule in p.rules if rule.enabled}
+        db.session.flush()
+        # A new one-off date can move the next weekly opening in either direction.
+        calendar = Calendar(device_id)
+        now = now_local()
+        # A change made exactly at a scheduled start must not replay that time.
+        following = now + timedelta(microseconds=1)
+        for p in calendar.plans:
+            for rule in p.rules:
+                if rule in existing:
+                    due = parse_iso_datetime(rule.next_run_at)
+                    if due <= now and calendar.current(rule, due, now):
+                        continue  # Preserve an outstanding delivery or retry on another date edit.
+                calendar.advance(rule, following)
+        saved = calendar.on(day)
+        saved_id = saved.id if saved else None
+        db.session.commit()
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify(error=str(exc)), 400
+    return jsonify(saved=True, plan_id=saved_id)

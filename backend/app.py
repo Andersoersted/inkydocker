@@ -10,6 +10,7 @@ from flask import Flask, jsonify, send_from_directory
 
 from backend.api import content_bp, devices_bp, immich_bp, schedules_bp, settings_bp
 from backend.api.pi import pi_bp
+from backend.api.day_plan import plans_bp
 from backend.config import Config
 from backend.extensions import db
 from backend.schema import initialize_database
@@ -55,6 +56,7 @@ def create_app(
     app.register_blueprint(pi_setup.release_bp)
     app.register_blueprint(content_bp)
     app.register_blueprint(schedules_bp)
+    app.register_blueprint(plans_bp)
     app.register_blueprint(settings_bp)
     app.register_blueprint(immich_bp)
 

@@ -70,6 +70,9 @@ def initialize_database() -> None:
             "delivery_status": "VARCHAR(16)", "confirmed_sha256": "VARCHAR(64)", "confirmed_profile": "VARCHAR(64)",
         },
         "schedule_rules": {
+            "plan_id": "INTEGER REFERENCES schedule_plans(id) ON DELETE CASCADE",
+            "playlist_order": "VARCHAR(12)",
+            "shuffle_seen": "JSON",
             "monthly_day": "INTEGER",
             "immich_album_id": "VARCHAR(128)",
             "time_block": "JSON",

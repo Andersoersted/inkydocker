@@ -17,6 +17,22 @@ if TYPE_CHECKING:
     from backend.models.device import Device
 
 
+class SchedulePlan(db.Model):
+    """A complete day. Empty weekdays means a single date, even for an empty day."""
+
+    __tablename__ = "schedule_plans"
+    # A browser can hold an old plan ID after an exception has been restored.
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[int] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), index=True)
+    first_date: Mapped[str] = mapped_column(String(10))
+    weekdays: Mapped[list[int]] = mapped_column(JSON)
+    rules: Mapped[list[ScheduleRule]] = relationship(
+        back_populates="plan", cascade="all, delete-orphan", order_by="ScheduleRule.id",
+    )
+
+
 class ScheduleRule(db.Model):
     """
     Represents a scheduled display update:
@@ -40,6 +56,10 @@ class ScheduleRule(db.Model):
     rule_type: Mapped[str] = mapped_column(String(24), nullable=False, default="once")
     next_run_at: Mapped[str] = mapped_column(String(64), nullable=False)
     playlist_content_ids: Mapped[list[int] | None] = mapped_column(JSON(none_as_null=True))
+    plan_id: Mapped[int | None] = mapped_column(ForeignKey("schedule_plans.id", ondelete="CASCADE"))
+    plan: Mapped[SchedulePlan | None] = relationship(back_populates="rules")
+    playlist_order: Mapped[str | None] = mapped_column(String(12))
+    shuffle_seen: Mapped[list[int] | None] = mapped_column(JSON(none_as_null=True))
     time_block: Mapped[TimeBlock | None] = mapped_column(JSON(none_as_null=True))
     monthly_day: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     interval_minutes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
@@ -77,6 +97,7 @@ class ScheduleRule(db.Model):
             "rule_type": self.rule_type,
             "next_run_at": self.next_run_at,
             "interval_minutes": self.interval_minutes,
+            "playlist_order": self.playlist_order,
             "playlist_content_ids": self.playlist_content_ids,
             "time_block": self.time_block,
             "immich_album_id": self.immich_album_id,
