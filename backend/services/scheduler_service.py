@@ -16,6 +16,7 @@ from backend.services.device_client import (
 )
 from backend.services.display_pipeline import send_content_to_device
 from backend.services.immich_sync import sync_due_immich_albums
+from backend.services.time_blocks import in_same_window, next_in_block
 from backend.services.time_helpers import compute_next_run, get_timezone, now_local, parse_iso_datetime
 
 logger = logging.getLogger("inkydocker.scheduler")
@@ -27,7 +28,9 @@ def _pick_next_playlist_item(rule: ScheduleRule) -> ContentItem | None:
     if rule.playlist_favorites_only:
         stmt = stmt.filter_by(favorite=True)
     tag = (rule.playlist_tag or "").strip()
-    if rule.immich_album_id:
+    if rule.playlist_content_ids is not None:
+        stmt = stmt.where(ContentItem.id.in_(rule.playlist_content_ids))
+    elif rule.immich_album_id:
         stmt = stmt.join(ImmichAsset).join(ImmichAlbum).where(
             ImmichAlbum.immich_album_id == rule.immich_album_id,
             ImmichAlbum.enabled.is_(True),
@@ -39,6 +42,9 @@ def _pick_next_playlist_item(rule: ScheduleRule) -> ContentItem | None:
         )
 
     items = list(db.session.scalars(stmt.order_by(ContentItem.id.asc())).unique())
+    if rule.playlist_content_ids is not None:
+        by_id = {item.id: item for item in items}
+        items = [by_id[i] for i in rule.playlist_content_ids if i in by_id]
     if tag and not rule.immich_album_id and not tag.startswith("immich:"):
         items = [item for item in items if any(t.casefold() == tag.casefold() for t in item.tag_list)]
     if not items:
@@ -58,6 +64,12 @@ def _advance_rule(rule: ScheduleRule, now: datetime) -> None:
         base = parse_iso_datetime(rule.next_run_at)
     except ValueError:
         base = now
+    if rule.time_block:
+        if base <= now:
+            rule.next_run_at = next_in_block(
+                rule.time_block, now + timedelta(microseconds=1), rule.interval_minutes
+            ).isoformat()
+        return
     if rule.rule_type == "monthly" and not rule.monthly_day:
         rule.monthly_day = base.day
     if rule.rule_type in ("interval", "playlist"):
@@ -130,6 +142,15 @@ def run_due_schedules(app) -> int:
                 due_dt = parse_iso_datetime(rule.next_run_at)
             except Exception:
                 continue
+            if due_dt > now:
+                continue
+            if rule.time_block and not in_same_window(rule.time_block, due_dt, now):
+                # A restart or resume must not replay a block that already closed.
+                due_dt = next_in_block(
+                    rule.time_block, now.replace(second=0, microsecond=0), rule.interval_minutes
+                )
+                rule.next_run_at = due_dt.isoformat()
+                db.session.commit()
             if now - due_dt > timedelta(minutes=15) and rule.last_status == "error":
                 # A failed send must not retry forever or erase future occurrences.
                 previous = parse_iso_datetime(rule.last_run_at) if rule.last_run_at else None

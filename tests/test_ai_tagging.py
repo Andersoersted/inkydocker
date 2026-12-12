@@ -261,7 +261,7 @@ def test_upgrade_backs_up_sqlite_and_only_seeds_model_once(app, client, sample_d
             "content_items": ["ai_tags"],
             "app_settings": ["immich_url", "immich_api_key", "immich_download_quality",
                              "immich_sync_interval_minutes"],
-            "schedule_rules": ["monthly_day"],
+            "schedule_rules": ["monthly_day", "immich_album_id", "time_block", "playlist_content_ids"],
         }.items():
             for name in names:
                 db.session.execute(text(f"ALTER TABLE {table} DROP COLUMN {name}"))

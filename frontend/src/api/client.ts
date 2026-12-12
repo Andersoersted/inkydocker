@@ -123,6 +123,8 @@ export interface ScheduleRule {
   content_kind: string | null
   content_thumbnail: string | null
   rule_type: 'once' | 'daily' | 'weekly' | 'monthly' | 'interval' | 'playlist'
+  playlist_content_ids: number[] | null
+  time_block: { first_date: string; start: string; end: string; days: number[] } | null
   first_runs?: string[]
   next_run_at: string
   interval_minutes: number | null

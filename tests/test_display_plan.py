@@ -1,0 +1,111 @@
+"""Show only the planned content, including across overnight boundaries and gaps."""
+
+from datetime import timedelta
+
+from PIL import Image
+
+from backend.services import scheduler_service
+from backend.services.time_helpers import parse_iso_datetime
+from tests.conftest import make_image_bytes
+
+
+def test_photo_webpage_and_picked_rotation_blocks(app, client, sample_device, monkeypatch):
+    monday = parse_iso_datetime("2027-01-04T00:00")
+    clock = monday
+    sent = []
+    captures = []
+
+    def capture(url, filepath, **_):
+        captures.append(url)
+        Image.new("RGB", (1280, 900), "white").save(filepath, "JPEG")
+
+    def send(address, data, filename, **kwargs):
+        sent.append(kwargs["extra_data"]["title"])
+
+    monkeypatch.setattr("backend.api.content.capture_webpage_screenshot", capture)
+    monkeypatch.setattr("backend.services.display_pipeline.capture_webpage_screenshot", capture)
+    monkeypatch.setattr("backend.services.display_pipeline.send_image_to_device", send)
+    monkeypatch.setattr(scheduler_service, "now_local", lambda: clock)
+    photos = [client.post("/api/v1/content/upload", data={
+        "file": (make_image_bytes(), name + ".jpg")
+    }).get_json()["items"][0]["id"] for name in ("sunrise", "beach", "lake")]
+    news = client.post("/api/v1/content/webpage", json={
+        "title": "News", "url": "https://example.com"
+    }).get_json()["item"]["id"]
+
+    def block(start, end, **kwargs):
+        return client.post("/api/v1/schedules", json={
+            "device_id": sample_device, "next_run_at": f"2027-01-04T{start}",
+            "time_block": {"start": start, "end": end, "days": [0, 2]},
+            "rule_type": "daily", **kwargs,
+        })
+
+    assert block("07:00", "08:00", content_id=photos[0]).status_code == 201
+    assert block("08:00", "09:00", content_id=news, rule_type="interval", interval_minutes=30).status_code == 201
+    picked = [photos[2], photos[1]]
+    rotation = block("10:00", "16:00", rule_type="playlist", interval_minutes=120, playlist_content_ids=picked)
+    assert rotation.status_code == 201
+    assert block("15:59", "17:00", content_id=news).status_code == 400
+    assert block("17:00", "19:00", rule_type="playlist", playlist_content_ids=[]).status_code == 400
+    assert block("17:00", "19:00", rule_type="playlist", playlist_content_ids=[news]).status_code == 400
+    assert block("17:00", "19:00", rule_type="playlist", interval_minutes=1).status_code == 400
+
+    def tick(hour, minute=0, day=0):
+        nonlocal clock
+        clock = monday + timedelta(days=day, hours=hour, minutes=minute)
+        return scheduler_service.run_due_schedules(app)
+
+    assert tick(7) == 1 and tick(7, 45) == 0
+    assert tick(8) == 1 and tick(8, 30) == 1
+    assert tick(9) == tick(9, 59) == 0
+    assert len(captures) == 3  # Creation and two fresh captures.
+    assert tick(10) == 1 and tick(11, 59) == 0
+    assert tick(12) == tick(14) == 1
+    assert tick(16) == tick(19) == tick(11, day=1) == 0
+    assert sent == ["sunrise", "News", "News", "lake", "beach", "lake"]
+    assert tick(10, day=2) == 1 and sent[-1] == "beach"
+    assert len(sent) == 7  # No late photo or screenshot from the closed morning blocks.
+
+    rule_id = rotation.get_json()["schedule"]["id"]
+    url = f"/api/v1/schedules/{rule_id}"
+    assert client.patch(url, json={"interval_minutes": 45, "next_run_at": "2027-01-06T10:00"}).status_code == 200
+    assert client.post(url + "/skip").get_json()["schedule"]["next_run_at"].startswith("2027-01-06T10:45")
+
+
+def test_overnight_day_ownership_dst_and_adjacent_blocks(client, sample_device, monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/Copenhagen")
+    data = {"rule_type": "playlist", "device_id": sample_device, "interval_minutes": 120,
+            "next_run_at": "2027-03-26T23:00", "time_block": {"start": "23:00", "end": "03:00", "days": [4]}}
+    result = client.post("/api/v1/schedules", json=data).get_json()["schedule"]
+    skip = f"/api/v1/schedules/{result['id']}/skip"
+    assert client.post(skip).get_json()["schedule"]["next_run_at"] == "2027-03-27T01:00:00+01:00"
+    assert client.post(skip).get_json()["schedule"]["next_run_at"] == "2027-04-02T23:00:00+02:00"
+    data["time_block"] = {"start": "02:00", "end": "05:00", "days": [5]}
+    assert client.post("/api/v1/schedules", json=data).status_code == 400
+    data["time_block"]["start"] = "03:00"
+    assert client.post("/api/v1/schedules", json=data).status_code == 201
+    data["time_block"]["days"] = []
+    assert client.post("/api/v1/schedules", json=data).status_code == 400
+
+
+def test_private_screenshot_token_and_failed_refresh_preserves_image(tmp_path, monkeypatch):
+    import httpx
+    import pytest
+    from backend.services.providers.webpage import WebpageCaptureError, capture_webpage_screenshot
+
+    monkeypatch.setenv("BROWSERLESS_TOKEN", "local-renderer")
+    screenshot = tmp_path / "news.jpg"
+    original = make_image_bytes().getvalue()
+    replies = [original, b"not a screenshot"]
+    params_seen = []
+
+    def fake_post(self, url, params, json):
+        params_seen.append(params)
+        return httpx.Response(200, request=httpx.Request("POST", url), content=replies.pop(0))
+
+    monkeypatch.setattr(httpx.Client, "post", fake_post)
+    capture_webpage_screenshot("https://example.com", "http://browserless:3000", str(screenshot))
+    with pytest.raises(WebpageCaptureError):
+        capture_webpage_screenshot("https://example.com", "https://other.invalid", str(screenshot))
+    assert params_seen == [{"token": "local-renderer"}, {}]
+    assert screenshot.read_bytes() == original

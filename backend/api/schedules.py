@@ -2,16 +2,68 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from flask import Blueprint, jsonify, request
 
 from backend.extensions import db
 from backend.models import ContentItem, Device, ImmichAlbum, ScheduleRule
+from backend.services.time_blocks import blocks_overlap, next_in_block, validate_block
 from backend.services.scheduler_service import execute_schedule_rule
 from backend.services.time_helpers import compute_next_run, first_runs_by_day, parse_iso_datetime
 
 schedules_bp = Blueprint("api_schedules", __name__, url_prefix="/api/v1/schedules")
 
 VALID_RULE_TYPES = {"once", "daily", "weekly", "monthly", "interval", "playlist"}
+
+
+def _set_timing(rule: ScheduleRule, data: dict) -> None:
+    when = parse_iso_datetime(data.get("next_run_at", rule.next_run_at))
+    if rule.rule_type == "monthly":
+        if "next_run_at" in data or not rule.monthly_day:
+            rule.monthly_day = when.day
+    else:
+        rule.monthly_day = None
+
+    if rule.rule_type in ("interval", "playlist"):
+        minutes = data.get("interval_minutes", rule.interval_minutes)
+        if minutes is None:
+            minutes = 60
+        if type(minutes) is not int or not 5 <= minutes <= 10080:
+            raise ValueError("Repeat interval must be between 5 minutes and 7 days")
+        rule.interval_minutes = minutes
+    else:
+        rule.interval_minutes = None
+
+    block = data.get("time_block", rule.time_block)
+    if block is not None:
+        if rule.rule_type not in ("daily", "interval", "playlist"):
+            raise ValueError("Choose a weekly time block or a standalone schedule")
+        block = validate_block(block, when)
+        when = next_in_block(block, when, rule.interval_minutes)
+    rule.time_block = block
+    rule.next_run_at = when.isoformat()
+
+
+def _validate_plan(rule: ScheduleRule) -> None:
+    if rule.playlist_content_ids is not None:
+        ids = rule.playlist_content_ids
+        if not isinstance(ids, list) or not ids or any(type(i) is not int for i in ids):
+            raise ValueError("Choose photos to rotate")
+        if rule.rule_type != "playlist" or rule.immich_album_id or rule.playlist_tag:
+            raise ValueError("Choose one photo source")
+        found = db.session.scalars(
+            db.select(ContentItem.id).where(ContentItem.kind == "photo", ContentItem.id.in_(ids))
+        ).all()
+        if len(found) != len(ids):
+            raise ValueError("Choose distinct photos from the Library")
+    if rule.time_block and rule.enabled:
+        existing = db.session.scalars(
+            db.select(ScheduleRule).filter_by(device_id=rule.device_id, enabled=True)
+        )
+        for other in existing:
+            if other.id != rule.id and other.time_block and blocks_overlap(rule.time_block, other.time_block):
+                raise ValueError(f'This block overlaps “{other.name}” on the same display.')
 
 
 @schedules_bp.route("", methods=["GET"])
@@ -24,7 +76,7 @@ def list_schedules():
         data = rule.to_dict()
         if rule.enabled:
             data["first_runs"] = first_runs_by_day(
-                parse_iso_datetime(rule.next_run_at), rule.rule_type, rule.interval_minutes
+                parse_iso_datetime(rule.next_run_at), rule.rule_type, rule.interval_minutes, rule.time_block
             )
         schedules.append(data)
     return jsonify({"schedules": schedules}), 200
@@ -55,11 +107,6 @@ def create_schedule():
         if not content:
             return jsonify({"error": "Content item not found"}), 404
 
-    try:
-        dt = parse_iso_datetime(next_run_at)
-    except Exception as exc:
-        return jsonify({"error": f"Invalid next_run_at: {exc}"}), 400
-
     album_id = data.get("immich_album_id")
     if album_id:
         album = db.session.scalar(
@@ -68,26 +115,32 @@ def create_schedule():
         if rule_type != "playlist" or not album:
             return jsonify({"error": "Select an active Immich subscription for photo rotation"}), 400
 
-    default_name = (
-        f"Photo Rotation ({device.friendly_name})"
-        if rule_type == "playlist"
-        else f"{content.title} → {device.friendly_name}"
-    )
+    if content:
+        default_name = content.title
+    elif album_id:
+        default_name = f"{album.name} rotation"
+    elif isinstance(data.get("playlist_content_ids"), list):
+        default_name = f"Rotation · {len(data['playlist_content_ids'])} selected"
+    else:
+        default_name = "Photo rotation"
 
     rule = ScheduleRule(
         name=(data.get("name") or default_name).strip(),
         device_id=device.id,
         content_id=content.id if content else None,
         rule_type=rule_type,
-        next_run_at=dt.isoformat(),
-        monthly_day=dt.day if rule_type == "monthly" else None,
-        interval_minutes=int(data["interval_minutes"]) if data.get("interval_minutes") else None,
         immich_album_id=album_id or None,
+        playlist_content_ids=data.get("playlist_content_ids"),
         playlist_tag=None if album_id else (data.get("playlist_tag") or "").strip() or None,
         playlist_favorites_only=bool(data.get("playlist_favorites_only", False)),
         refresh_before_send=bool(data.get("refresh_before_send", True)),
         enabled=bool(data.get("enabled", True)),
     )
+    try:
+        _set_timing(rule, data)
+        _validate_plan(rule)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
     db.session.add(rule)
     db.session.commit()
     return jsonify({"schedule": rule.to_dict()}), 201
@@ -120,15 +173,13 @@ def update_schedule(schedule_id: int):
         if rt not in VALID_RULE_TYPES:
             return jsonify({"error": f"Invalid rule_type: {rt}"}), 400
         rule.rule_type = rt
-    if "next_run_at" in data:
+    if data.keys() & {"next_run_at", "interval_minutes", "time_block", "rule_type"}:
         try:
-            rule.next_run_at = parse_iso_datetime(data["next_run_at"]).isoformat()
-        except Exception as exc:
-            return jsonify({"error": f"Invalid next_run_at: {exc}"}), 400
-    if "next_run_at" in data or "rule_type" in data:
-        rule.monthly_day = parse_iso_datetime(rule.next_run_at).day if rule.rule_type == "monthly" else None
-    if "interval_minutes" in data:
-        rule.interval_minutes = int(data["interval_minutes"]) if data["interval_minutes"] else None
+            _set_timing(rule, data)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+    if "playlist_content_ids" in data:
+        rule.playlist_content_ids = data["playlist_content_ids"]
     if "playlist_tag" in data:
         rule.playlist_tag = (data["playlist_tag"] or "").strip() or None
     if "playlist_favorites_only" in data:
@@ -137,6 +188,12 @@ def update_schedule(schedule_id: int):
         rule.refresh_before_send = bool(data["refresh_before_send"])
     if "enabled" in data:
         rule.enabled = bool(data["enabled"])
+    try:
+        if rule.enabled:
+            _validate_plan(rule)
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify({"error": str(exc)}), 400
 
     db.session.commit()
     return jsonify({"schedule": rule.to_dict()}), 200
@@ -173,7 +230,10 @@ def skip_schedule(schedule_id: int):
     dt = parse_iso_datetime(rule.next_run_at)
     if rule.rule_type == "monthly" and not rule.monthly_day:
         rule.monthly_day = dt.day
-    next_dt = compute_next_run(dt, rule.rule_type, rule.interval_minutes, rule.monthly_day)
+    if rule.time_block:
+        next_dt = next_in_block(rule.time_block, dt + timedelta(microseconds=1), rule.interval_minutes)
+    else:
+        next_dt = compute_next_run(dt, rule.rule_type, rule.interval_minutes, rule.monthly_day)
     if not next_dt:
         return jsonify({"error": "Could not compute next occurrence"}), 400
     rule.next_run_at = next_dt.isoformat()

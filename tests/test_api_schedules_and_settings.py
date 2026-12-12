@@ -107,7 +107,7 @@ def test_calendar_month_end_and_copenhagen_dst(client, sample_device, monkeypatc
 def test_repeating_calendar_preview_is_bounded(client, sample_device):
     client.post("/api/v1/schedules", json={
         "device_id": sample_device, "rule_type": "playlist",
-        "interval_minutes": 1, "next_run_at": "2028-01-31T17:15:00",
+        "interval_minutes": 5, "next_run_at": "2028-01-31T17:15:00",
     })
     runs = client.get("/api/v1/schedules").get_json()["schedules"][0]["first_runs"]
     assert len(runs) == 7

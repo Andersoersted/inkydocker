@@ -58,6 +58,7 @@ export default function App() {
   const schedulesQuery = useQuery({
     queryKey: ['schedules'],
     queryFn: () => api.listSchedules().then((r) => r.schedules),
+    refetchInterval: page === 'schedule' ? 30_000 : false,
   })
 
   const devices = devicesQuery.data ?? []

@@ -7,6 +7,8 @@ from calendar import monthrange
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from backend.services.time_blocks import TimeBlock, next_in_block
+
 DEFAULT_TIMEZONE = "Europe/Copenhagen"
 
 
@@ -65,18 +67,22 @@ def compute_next_run(
     return None
 
 
-def first_runs_by_day(start: datetime, rule_type: str, interval_minutes: int | None) -> list[str]:
+def first_runs_by_day(
+    start: datetime, rule_type: str, interval_minutes: int | None, block: TimeBlock | None = None
+) -> list[str]:
     """Show one entry per day for the upcoming week, even for minute playlists."""
     end = start.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=7)
     runs = []
     current = start
     while current < end:
         runs.append(current.isoformat())
-        if rule_type == "daily":
+        midnight = current.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+        if block:
+            current = next_in_block(block, midnight, interval_minutes)
+        elif rule_type == "daily":
             current += timedelta(days=1)
         elif rule_type in ("interval", "playlist"):
             step = timedelta(minutes=max(1, interval_minutes or 60))
-            midnight = current.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
             steps, remainder = divmod(midnight - current, step)
             current += step * (steps + bool(remainder))
         else:

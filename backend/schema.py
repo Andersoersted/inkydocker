@@ -51,7 +51,12 @@ def initialize_database() -> None:
             "last_update_message": "TEXT",
         },
         "content_items": {"ai_tags": "TEXT"},
-        "schedule_rules": {"monthly_day": "INTEGER", "immich_album_id": "VARCHAR(128)"},
+        "schedule_rules": {
+            "monthly_day": "INTEGER",
+            "immich_album_id": "VARCHAR(128)",
+            "time_block": "JSON",
+            "playlist_content_ids": "JSON",
+        },
         "app_settings": {
             "pairing_token": "VARCHAR(128)",
             "hub_url": "VARCHAR(256)",

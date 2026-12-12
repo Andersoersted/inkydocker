@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+from io import BytesIO
+import os
+from pathlib import Path
+import tempfile
+
 import httpx
+from PIL import Image
 
 
 class WebpageCaptureError(Exception):
@@ -29,6 +35,8 @@ def capture_webpage_screenshot(
         base = f"http://{base}"
 
     endpoint = f"{base}/screenshot"
+    if base == "http://browserless:3000" and not token:
+        token = os.environ.get("BROWSERLESS_TOKEN", "")
     params = {"token": token} if token else {}
     payload = {
         "url": url,
@@ -51,14 +59,20 @@ def capture_webpage_screenshot(
         with httpx.Client(timeout=timeout) as client:
             response = client.post(endpoint, params=params, json=payload)
             response.raise_for_status()
-            with open(filepath, "wb") as f:
-                f.write(response.content)
+            # A failed refresh must leave the last good screenshot intact.
+            with Image.open(BytesIO(response.content)) as image:
+                image.load()
+            target = Path(filepath)
+            with tempfile.NamedTemporaryFile(dir=target.parent, delete_on_close=False) as tmp:
+                tmp.write(response.content)
+                tmp.close()
+                os.replace(tmp.name, target)
         return filepath
     except httpx.TimeoutException as exc:
         raise WebpageCaptureError("Timed out waiting for Browserless screenshot.") from exc
     except httpx.HTTPStatusError as exc:
         raise WebpageCaptureError(
-            f"Browserless returned HTTP {exc.response.status_code}: {exc.response.text[:200]}"
+            f"Browserless returned HTTP {exc.response.status_code}."
         ) from exc
     except Exception as exc:
-        raise WebpageCaptureError(f"Could not capture webpage: {exc}") from exc
+        raise WebpageCaptureError("Could not load a valid screenshot from Browserless.") from exc

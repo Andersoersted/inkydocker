@@ -5,10 +5,11 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.extensions import db
+from backend.services.time_blocks import TimeBlock
 from backend.services.time_helpers import utcnow
 
 if TYPE_CHECKING:
@@ -38,6 +39,8 @@ class ScheduleRule(db.Model):
 
     rule_type: Mapped[str] = mapped_column(String(24), nullable=False, default="once")
     next_run_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    playlist_content_ids: Mapped[list[int] | None] = mapped_column(JSON(none_as_null=True))
+    time_block: Mapped[TimeBlock | None] = mapped_column(JSON(none_as_null=True))
     monthly_day: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     interval_minutes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
@@ -74,6 +77,8 @@ class ScheduleRule(db.Model):
             "rule_type": self.rule_type,
             "next_run_at": self.next_run_at,
             "interval_minutes": self.interval_minutes,
+            "playlist_content_ids": self.playlist_content_ids,
+            "time_block": self.time_block,
             "immich_album_id": self.immich_album_id,
             "playlist_tag": self.playlist_tag,
             "playlist_favorites_only": bool(self.playlist_favorites_only),

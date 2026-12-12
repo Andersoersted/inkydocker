@@ -10,6 +10,7 @@ import {
   SkipForward,
   Trash2,
 } from 'lucide-react'
+import { blockSummary, initialTiming, BlockTiming, timingPayload, type Timing } from '../components/BlockTiming'
 import { api, type ScheduleRule } from '../api/client'
 
 interface SchedulePageProps {
@@ -33,6 +34,9 @@ function formatDateTime(iso: string): string {
 }
 
 function ruleBadge(rule: ScheduleRule): string {
+  if (rule.time_block && rule.rule_type === 'daily') {
+    return rule.content_kind === 'photo' ? 'Single photo' : 'Refresh at start'
+  }
   if (rule.rule_type === 'playlist' || rule.rule_type === 'interval') {
     const mins = rule.interval_minutes || 60
     const label = mins % 60 === 0 ? `Every ${mins / 60}h` : `Every ${mins}m`
@@ -42,6 +46,11 @@ function ruleBadge(rule: ScheduleRule): string {
 }
 
 export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePageProps) {
+  const [display, setDisplay] = useState('')
+  const displays = new Map(schedules.map(rule => [String(rule.device_id), rule.device_name]))
+  const visible = displays.has(display) ? schedules.filter(r => String(r.device_id) === display) : schedules
+  const [edit, setEdit] = useState<{ rule: ScheduleRule; timing: Timing } | null>(null)
+  const [editError, setEditError] = useState('')
   const [busyId, setBusyId] = useState<number | null>(null)
   const [toast, setToast] = useState<string | null>(null)
 
@@ -63,9 +72,29 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
     }
   }
 
+  async function saveTiming(event: React.FormEvent) {
+    event.preventDefault()
+    if (!edit) return
+    setBusyId(edit.rule.id)
+    try {
+      await api.updateSchedule(edit.rule.id, timingPayload(edit.timing))
+      setEdit(null)
+      onChanged()
+      showToast('Schedule timing saved')
+    } catch (e) {
+      setEditError((e as Error).message)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   async function handleToggle(rule: ScheduleRule) {
-    await api.updateSchedule(rule.id, { enabled: !rule.enabled })
-    onChanged()
+    try {
+      await api.updateSchedule(rule.id, { enabled: !rule.enabled })
+      onChanged()
+    } catch (e) {
+      showToast((e as Error).message)
+    }
   }
 
   async function handleSkip(rule: ScheduleRule) {
@@ -93,9 +122,9 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-stone-900">Schedule &amp; Automations</h1>
+          <h1 className="text-xl font-semibold text-stone-900">Display plan</h1>
           <p className="text-sm text-stone-500">
-            Schedule photos, auto-refreshing webpages, smart widgets, or rotating photo playlists.
+            Plan each display in blocks. Between blocks, the last image stays on screen.
           </p>
         </div>
         <button
@@ -112,17 +141,45 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
         <div className="rounded-xl bg-stone-900 px-4 py-2.5 text-sm text-white">{toast}</div>
       )}
 
+      {edit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 p-4">
+          <form onSubmit={saveTiming} className="max-h-[92vh] w-full max-w-lg space-y-4 overflow-auto rounded-2xl bg-white p-6 shadow-2xl">
+            <h2 className="font-semibold">Edit timing · {edit.rule.name}</h2>
+            <BlockTiming fixed={edit.rule.rule_type !== 'playlist'} repeat={edit.rule.rule_type !== 'daily'} value={edit.timing} onChange={timing => setEdit({ ...edit, timing })} />
+            {editError && <p role="alert" className="text-sm text-red-700">{editError}</p>}
+            <div className="flex justify-end gap-3 text-sm">
+              <button type="button" onClick={() => setEdit(null)}>Cancel</button>
+              <button disabled={busyId !== null} className="rounded-xl bg-stone-900 px-4 py-2 text-white">Save timing</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {displays.size > 1 && (
+        <select aria-label="Filter plan by display" value={display} onChange={e => setDisplay(e.target.value)}
+          className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-800">
+          <option value="">All displays</option>
+          {[...displays].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select>
+      )}
+
       {/* 7-Day Visual Strip */}
       <div className="rounded-2xl border border-stone-200 bg-white p-4">
         <div className="mb-3 flex items-center gap-2 text-xs font-semibold tracking-wide text-stone-500 uppercase">
-          <Calendar className="h-4 w-4" /> Next 7 Days · First run of each schedule per day
+          <Calendar className="h-4 w-4" /> Next 7 days
         </div>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
           {days.map((day) => {
             const dayEnd = new Date(day)
             dayEnd.setDate(day.getDate() + 1)
-            const dayRules = schedules.flatMap((rule) => {
+            const dayRules = visible.flatMap((rule) => {
               if (!rule.enabled) return []
+              if (rule.time_block) {
+                const date = [day.getFullYear(), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0')].join('-')
+                const block = rule.time_block
+                if (date < block.first_date || !block.days.includes((day.getDay() + 6) % 7)) return []
+                return [{ ...rule, next_run_at: `${date}T${block.start}` }]
+              }
               const first = (rule.first_runs ?? [rule.next_run_at]).find((iso) => {
                 const dt = new Date(iso)
                 return dt >= day && dt < dayEnd
@@ -153,8 +210,9 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
                       style={{ backgroundColor: r.device_color || '#3b82f6' }}
                     >
                       <div className="truncate">{r.name}</div>
+                      <div className="truncate text-[10px] opacity-90">{r.device_name}</div>
                       <div className="text-[10px] opacity-85">
-                        {new Date(r.next_run_at).toLocaleTimeString(undefined, {
+                        {r.time_block ? `${r.time_block.start}–${r.time_block.end}` : new Date(r.next_run_at).toLocaleTimeString(undefined, {
                           hour: '2-digit',
                           minute: '2-digit',
                         })}
@@ -162,7 +220,7 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
                     </div>
                   ))}
                   {dayRules.length === 0 && (
-                    <p className="text-[11px] text-stone-300">No runs</p>
+                    <p className="text-[11px] text-stone-300">Keep last image</p>
                   )}
                 </div>
               </div>
@@ -182,7 +240,7 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
         </div>
       ) : (
         <div className="space-y-3">
-          {schedules.map((rule) => (
+          {visible.map((rule) => (
             <div
               key={rule.id}
               className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border bg-white p-4 transition ${
@@ -215,6 +273,7 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
                     </span>
                     <span className="text-xs text-stone-500">→ {rule.device_name}</span>
                   </div>
+                  {rule.time_block && <p className="mt-1 text-xs text-stone-700">{blockSummary(rule)}</p>}
                   <p className="mt-1 text-xs text-stone-500">
                     Next run: <strong className="text-stone-700">{formatDateTime(rule.next_run_at)}</strong>
                     {rule.last_status && (
@@ -231,6 +290,15 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
               </div>
 
               <div className="flex items-center gap-1.5">
+                {(rule.time_block || rule.rule_type === 'playlist') && (
+                  <button type="button" className="rounded-xl border border-stone-200 px-3 py-1.5 text-xs hover:bg-stone-50"
+                    onClick={() => {
+                      setEditError('')
+                      setEdit({ rule, timing: initialTiming(rule.next_run_at.slice(0, 16), rule) })
+                    }}>
+                    Edit timing
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={busyId === rule.id}

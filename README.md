@@ -27,6 +27,14 @@ Open `http://localhost:5001`.
 ### Optional: Webpage Screenshots (Browserless)
 Uncomment the `browserless` service in `docker-compose.yml` (or point **Settings → Browserless URL** to an existing Browserless container).
 
+### Plan a display
+
+In **Schedule → New Schedule**, choose a display and **Single photo**, **Webpage or widget**, or **Photo Rotation**. Add content in the Library first. Select a first date, start and end times, and the weekdays when the block opens. A block crossing midnight belongs to its start day. Blocks on the same display can touch but cannot overlap. **Edit timing** changes the interval or window. **Standalone** retains the older one-time and recurring schedules.
+
+- A single photo is sent once at the start. In gaps the screen keeps its last image. No blank or reset command is sent.
+- For a webpage or widget, choose a refresh at the start or an interval. Keep **Refresh before sending** checked for current headlines or weather. The last usable capture is kept if a refresh fails.
+- Rotate **All photos**, **Pick photos** in the desired order, or choose an **Immich album**. Each block restarts its timer at opening and continues through its own photo list. Intervals run from five minutes to seven days. The default is two hours.
+
 ### Rotate a shared Immich album
 
 1. Open **Settings → Immich Album Sync**. Enter the server URL and a key with `album.read`, `asset.read`, `asset.view` and, for originals, [`asset.download`](https://github.com/immich-app/immich/blob/main/server/src/controllers/asset-media.controller.ts). Choose **Original** for full-resolution cropping.
