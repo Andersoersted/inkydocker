@@ -26,12 +26,11 @@ Open `http://localhost:5001`.
 
 ### Install a Pi display
 
-1. Open **Displays → New Pi Setup**. Download the 64-bit SD image and flash the `.img.xz` with **Use custom** in Raspberry Pi Imager. This erases the selected card. The hub builds this image from checksum-verified Raspberry Pi OS Lite with a bundled copy of the tested Pi app.
-2. Enter an optional display name and Wi-Fi settings, or connect Ethernet. Download **vendor-data**. Before first boot, replace the file named `vendor-data` on the card's `bootfs` drive with that private download. Leave `user-data` in place. The same setup file works on a fresh Raspberry Pi OS Lite Trixie card.
-3. Power on with internet access for OS packages and Python dependencies. The installer checks Pimoroni Inky 2.7.1 before rebooting. On the local Pi dashboard, open **Display Information** to verify the driver. If provisioning fails, see `journalctl -u inky-firstboot` and retry using the standalone installer.
-4. The Pi announces itself if the configured hub URL accepts a pairing token. With a separate web login, use **Connect by Address** and enter the Pi's LAN address. The hub must be able to reach it on port 80. Keep the Pi on a trusted network.
+Use Raspberry Pi Imager to write Raspberry Pi OS Lite (64-bit). Set a username, password and Wi-Fi, then enable SSH with password authentication. Boot the Pi. Open **Displays → Add Display** to find it by hostname or IP and install over SSH. The wizard handles installation, pairing and the restart. No SD card file copying is needed.
 
-For an existing Pi, use **Update App & Reboot** on its dashboard. A hub deployment updates the download only. See [Pi release and installation details](docs/NODE_PROTOCOL.md#sd-card-downloads).
+**[Follow the illustrated setup guide](docs/PI_SETUP.md)** for screenshots, troubleshooting, hub networking and the optional Mac Terminal method.
+
+The Pi retains a read-only local status page with its current image. Manage content, schedules and tested software updates in the hub. Keep the Pi on a trusted network. Protect the hub with HTTPS and a login.
 
 ### Optional: Webpage Screenshots (Browserless)
 Uncomment the `browserless` service in `docker-compose.yml` (or point **Settings → Browserless URL** to an existing Browserless container).

@@ -9,9 +9,9 @@ import re
 import shlex
 from urllib.parse import urlsplit
 
-INSTALLER_REVISION = "e88f925d2d3d61ab9bdcd75951126dc7e288822c"
-INSTALLER_SHA256 = "c75f34dc8b22ecc11eb2cb141e4461235cf4018731ccd85d739d69af591e2146"
-PI_REVISION = "0a81d8be86c6b1150471dc51074e2f08d0780bfe"
+INSTALLER_REVISION = "b0e97fb1f4a6c8a56b04a8738e8503e4d5741fb0"
+INSTALLER_SHA256 = "fab80589ac21021389ea5f9be307037a07c617ae7177f449e59324f7a993549f"
+PI_REVISION = "1ac63df16a097bad1aa5dcc5d2e68c07e111945e"
 INKY_VERSION = "2.7.1"
 INSTALLER_URL = f"https://raw.githubusercontent.com/Andersoersted/inky-node/{INSTALLER_REVISION}/install.sh"
 ASSETS = Path(__file__).resolve().parents[1] / "pi"
@@ -36,7 +36,7 @@ def single_line(value: str) -> str:
 
 def validate_hub(url: str) -> str:
     parts = urlsplit(single_line(url))
-    if (parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None
+    if (parts.scheme not in ("http", "https") or not parts.hostname or parts.port == 0 or parts.username is not None
             or parts.query or parts.fragment or any(c.isspace() for c in url)):
         raise ValueError("Enter an HTTP or HTTPS hub URL without a login, query or fragment")
     return url
@@ -100,12 +100,13 @@ fi
         f"{key}={shlex.quote(single_line(settings[key]))}"
         for key in ("INKY_HUB_URL", "INKY_PAIRING_TOKEN", "INKY_AUTO_ADOPT", "INKY_FRIENDLY_NAME")
     )
+    cleanup = 'rm -f /boot/firmware/vendor-data /boot/vendor-data' if filename == "vendor-data" else ""
     return f"""#!/bin/bash
 # InkyDocker · Pimoroni Inky {INKY_VERSION} · rpiinky {PI_REVISION}
 set -euo pipefail
 {defer}work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 {wifi}{installer_payload()}{environment} INKY_DEFER_REBOOT=1 bash "$work/install.sh"
-{disable_updates}rm -f /boot/firmware/{filename} /boot/{filename}
+{disable_updates}{cleanup}
 reboot
 """

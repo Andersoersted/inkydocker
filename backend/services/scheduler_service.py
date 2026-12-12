@@ -9,6 +9,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 
 from backend.extensions import db
 from backend.models import ContentItem, Device, ImmichAlbum, ImmichAsset, ScheduleRule
+from backend.services import managed_pi
 from backend.services.device_client import (
     DeviceCommunicationError,
     check_device_online,
@@ -116,7 +117,7 @@ def execute_schedule_rule(rule: ScheduleRule) -> dict:
         send_content_to_device(item, device, refresh_if_dynamic=rule.refresh_before_send)
         rule.last_run_at = now.isoformat()
         rule.last_status = "success"
-        rule.last_message = f"Sent {item.title}"
+        rule.last_message = f"Queued {item.title}" if device.pi_link else f"Sent {item.title}"
         if rule.rule_type == "playlist":
             rule.last_playlist_content_id = item.id
 
@@ -200,6 +201,13 @@ def run_due_node_updates(app) -> int:
                 if last_dt.astimezone(tz).date() == now.date():
                     continue
 
+            if device.pi_link:
+                if not device.pi_link.maintenance and (now.hour * 60 + now.minute - sched_h * 60 - sched_m) < 15:
+                    managed_pi.schedule_update(device)
+                    db.session.commit()
+                    triggered += 1
+                continue
+
             kind = (device.auto_update_kind or "both").strip().lower()
             actions = (
                 ["update", "system_update"]
@@ -236,7 +244,7 @@ def poll_devices_online(app) -> int:
     with app.app_context():
         devices = db.session.scalars(db.select(Device)).all()
         for device in devices:
-            online = check_device_online(
+            online = managed_pi.connected(device) if device.pi_link else check_device_online(
                 device.address, timeout=4.0, api_token=device.api_token
             )
             if device.online != online:

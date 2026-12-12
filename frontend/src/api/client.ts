@@ -7,6 +7,8 @@ export interface LastSentPreview {
 }
 
 export interface Device {
+  managed: boolean
+  frame_pending: boolean
   id: number
   friendly_name: string
   address: string
@@ -52,16 +54,10 @@ export interface DiscoveredNode {
   device_id: number | null
 }
 
-export type PiSetupFormat = 'env' | 'firstrun' | 'cloud-init'
-
-export interface NodeSetupInfo {
-  inky_version: string
-  pi_revision: string
-  pi_image: { name: string; size: number; sha256: string } | null
-  hub_url: string
-  pairing_token: string
-  env_snippet: string
-  install_command: string
+export interface PiIdentity {
+  address: string
+  fingerprint: string
+  algorithm: string
 }
 
 export interface NodeMetrics {
@@ -236,40 +232,24 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   // Devices & Nodes
   listDevices: () => request<{ devices: Device[] }>('/api/v1/devices'),
-  getSetupInfo: () => request<NodeSetupInfo>('/api/v1/devices/setup-info'),
-  rotatePairingToken: () =>
-    request<{ pairing_token: string }>('/api/v1/devices/setup-info/rotate-token', {
-      method: 'POST',
-    }),
-  downloadSetupBundle: async (payload: {
-    format: PiSetupFormat
-    friendly_name?: string
-    wifi_ssid?: string
-    wifi_password?: string
-    wifi_country?: string
-    auto_adopt?: boolean
-    disable_unattended_updates?: boolean
-  }) => {
-    const res = await fetch('/api/v1/devices/setup-bundle', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    })
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}))
-      throw new Error(err.error || `Download failed (${res.status})`)
-    }
-    const blob = await res.blob()
-    const filename = { env: 'inky-node.env', firstrun: 'firstrun.sh', 'cloud-init': 'vendor-data' }[payload.format]
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
-  },
+  piDefaults: () => request<{ hub_url: string; version: string }>('/api/v1/pi/defaults'),
+  identifyPi: (host: string) => request<PiIdentity>('/api/v1/pi/identify', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ host }),
+  }),
+  setupPi: (payload: {
+    method: 'command' | 'ssh'
+    name: string
+    hub_url: string
+    host?: string
+    username?: string
+    password?: string
+    fingerprint?: string
+  }) => request<{ id: string; command?: string }>('/api/v1/pi/setup', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  }),
+  setupStatus: (id: string) =>
+    request<{ phase: string; name: string; device: Device | null }>(`/api/v1/pi/setup/${id}`),
+  revokeSetup: (id: string) => request(`/api/v1/pi/setup/${id}`, { method: 'DELETE' }),
   discoverNodes: (params?: { scan?: boolean; subnet?: string; port?: number }) => {
     const qs = new URLSearchParams()
     if (params?.scan) qs.set('scan', 'true')

@@ -125,8 +125,8 @@ export function CropStudioModal({
     setError(null)
     try {
       await saveCropAndMetadata()
-      await api.sendContent(item.id, deviceId)
-      setToast(`Sent to ${activeDevice?.friendly_name ?? 'display'}!`)
+      const delivery = await api.sendContent(item.id, deviceId)
+      setToast(delivery.status === 'queued' ? 'Queued. Waiting for the screen to refresh.' : `Sent to ${activeDevice?.friendly_name ?? 'display'}!`)
       onUpdated()
     } catch (e) {
       setError((e as Error).message)

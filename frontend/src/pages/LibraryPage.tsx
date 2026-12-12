@@ -69,9 +69,9 @@ export function LibraryPage({
     }
     setSendingId(item.id)
     try {
-      await api.sendContent(item.id, targetId)
+      const delivery = await api.sendContent(item.id, targetId)
       const devName = devices.find((d) => d.id === targetId)?.friendly_name ?? 'display'
-      showToast(`Sent "${item.title}" to ${devName}`)
+      showToast(delivery.status === 'queued' ? `Queued for ${devName}. Waiting for the screen to refresh.` : `Sent "${item.title}" to ${devName}`)
       onRefreshAll()
     } catch (e) {
       showToast(`Error: ${(e as Error).message}`)

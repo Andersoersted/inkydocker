@@ -12,7 +12,7 @@ from sqlalchemy import func
 from backend.extensions import db
 from backend.models import AppSettings, Device, SendHistory
 from backend.models.settings import generate_pairing_token
-from backend.services import pi_setup
+from backend.services import managed_pi, pi_setup
 from backend.services.device_client import (
     DeviceCommunicationError,
     DeviceUnsupportedActionError,
@@ -220,6 +220,8 @@ def announce_node():
 
     # Check if already adopted
     existing = _find_existing_device(node_id, raw_address)
+    if existing and existing.pi_link:
+        return jsonify(error="Use the managed check-in route"), 403
     if existing:
         existing.address = raw_address
         if node_id:
@@ -454,20 +456,20 @@ def update_device(device_id: int):
     data = request.get_json(silent=True) or {}
     if "friendly_name" in data and str(data["friendly_name"]).strip():
         device.friendly_name = str(data["friendly_name"]).strip()
-    if "address" in data and str(data["address"]).strip():
+    if "address" in data and not device.pi_link and str(data["address"]).strip():
         device.address = str(data["address"]).strip()
     if "color" in data and str(data["color"]).strip():
         device.color = str(data["color"]).strip()
-    if "resolution" in data and str(data["resolution"]).strip():
+    if "resolution" in data and not device.pi_link and str(data["resolution"]).strip():
         device.resolution = str(data["resolution"]).strip()
     if "display_name" in data:
         device.display_name = str(data["display_name"] or "").strip()
-    if "api_token" in data:
+    if "api_token" in data and not device.pi_link:
         token_val = str(data["api_token"] or "").strip()
         device.api_token = token_val or None
     if "auto_update_enabled" in data:
         device.auto_update_enabled = bool(data["auto_update_enabled"])
-    if "auto_update_kind" in data:
+    if "auto_update_kind" in data and not device.pi_link:
         kind = str(data["auto_update_kind"]).strip().lower()
         if kind in ("app", "os", "both"):
             device.auto_update_kind = kind
@@ -483,7 +485,7 @@ def update_device(device_id: int):
         new_orientation = str(data["orientation"]).strip().lower()
         if new_orientation in ("landscape", "portrait"):
             device.orientation = new_orientation
-            if data.get("sync_remote"):
+            if data.get("sync_remote") and not device.pi_link:
                 try:
                     set_device_orientation_remote(
                         device.address, new_orientation, api_token=device.api_token
@@ -510,6 +512,9 @@ def test_device(device_id: int):
     device = db.session.get(Device, device_id)
     if not device:
         return jsonify({"error": "Device not found"}), 404
+    if device.pi_link:
+        device.online = managed_pi.connected(device)
+        return jsonify(online=device.online, device=device.to_dict())
     try:
         info = fetch_display_info(device.address, timeout=5.0, api_token=device.api_token)
         _apply_info_to_device(device, info)
@@ -549,6 +554,13 @@ def node_status(device_id: int):
     if not device:
         return jsonify({"error": "Device not found"}), 404
 
+    if device.pi_link:
+        device.online = managed_pi.connected(device)
+        info = device.pi_link.details or {}
+        metrics = info.get("metrics", {})
+        return jsonify(device=device.to_dict(), online=device.online, error=None,
+                       info={**info, "available_revision": pi_setup.PI_REVISION},
+                       metrics={"supported": bool(metrics), **metrics})
     info: dict[str, Any] | None = None
     metrics: dict[str, Any] = {"supported": False}
     error: str | None = None
@@ -581,6 +593,9 @@ def node_metrics(device_id: int):
     device = db.session.get(Device, device_id)
     if not device:
         return jsonify({"error": "Device not found"}), 404
+    if device.pi_link:
+        metrics = (device.pi_link.details or {}).get("metrics", {})
+        return jsonify(metrics={"supported": bool(metrics), **metrics})
     try:
         metrics = fetch_node_metrics(device.address, timeout=5.0, api_token=device.api_token)
         return jsonify({"metrics": metrics}), 200
@@ -593,6 +608,10 @@ def node_preview(device_id: int):
     device = db.session.get(Device, device_id)
     if not device:
         return jsonify({"error": "Device not found"}), 404
+    if device.pi_link:
+        if not device.pi_link.preview:
+            return jsonify(error="No photo confirmed yet"), 404
+        return Response(device.pi_link.preview, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
     try:
         img_bytes, content_type = fetch_node_preview(
             device.address, timeout=10.0, api_token=device.api_token
@@ -614,6 +633,9 @@ def node_action(device_id: int, action: str):
 
     payload = request.get_json(silent=True) or {}
     try:
+        if device.pi_link:
+            message = managed_pi.action(device, action)
+            return jsonify(ok=True, action=action, result={"message": message})
         result = trigger_node_action(
             device.address,
             action=action,
@@ -635,6 +657,8 @@ def node_logs(device_id: int):
     device = db.session.get(Device, device_id)
     if not device:
         return jsonify({"error": "Device not found"}), 404
+    if device.pi_link:
+        return jsonify(supported=False, lines=[])
     try:
         lines = max(10, min(int(request.args.get("lines", "100")), 500))
     except ValueError:
@@ -669,6 +693,9 @@ def quick_upload_to_node(device_id: int):
             rotate_for_hardware=True,
         )
         jpeg_bytes = image_to_jpeg_bytes(final_img, quality=95)
+        if device.pi_link:
+            managed_pi.queue_frame(device, jpeg_bytes, file.filename)
+            return jsonify(status="queued", device=device.to_dict())
         send_image_to_device(
             device.address,
             jpeg_bytes,

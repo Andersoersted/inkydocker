@@ -9,6 +9,7 @@ from PIL import Image
 
 from backend.extensions import db
 from backend.models import AppSettings, ContentItem, CropConfig, Device, SendHistory
+from backend.services.managed_pi import queue_frame
 from backend.services.device_client import DeviceCommunicationError, send_image_to_device
 from backend.services.image_processing import (
     create_thumbnail,
@@ -116,6 +117,9 @@ def send_content_to_device(
         rotate_for_hardware=True,
     )
     image_bytes = image_to_jpeg_bytes(final_img, quality=95)
+
+    if device.pi_link:
+        return queue_frame(device, image_bytes, item.title, item.id)
 
     try:
         send_kwargs: dict = {"extra_data": {"source": item.kind, "title": item.title}}

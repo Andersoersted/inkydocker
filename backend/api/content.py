@@ -391,7 +391,7 @@ def send_content(content_id: int):
             device,
             refresh_if_dynamic=bool(data.get("refresh", False)),
         )
-        return jsonify({"status": "success", "history": history.to_dict(), "device": device.to_dict()}), 200
+        return jsonify({"status": history.status, "history": history.to_dict(), "device": device.to_dict()}), 200
     except DeviceCommunicationError as exc:
         return jsonify({"error": str(exc)}), 502
     except Exception as exc:

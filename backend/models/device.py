@@ -55,6 +55,8 @@ class Device(db.Model):
         "ContentItem", foreign_keys=[last_sent_content_id]
     )
 
+    pi_link = relationship("PiLink", back_populates="device", uselist=False, cascade="all, delete-orphan")
+
     @property
     def capabilities(self) -> list[str]:
         if not self.capabilities_json:
@@ -91,6 +93,8 @@ class Device(db.Model):
             "display_name": self.display_name,
             "resolution": self.resolution,
             "online": bool(self.online),
+            "managed": self.pi_link is not None,
+            "frame_pending": bool(self.pi_link and self.pi_link.frame_id),
             "node_id": self.node_id,
             "hostname": self.hostname,
             "node_version": self.node_version,

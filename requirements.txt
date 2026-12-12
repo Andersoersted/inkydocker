@@ -9,3 +9,4 @@ gunicorn>=25.0.0
 python-dotenv>=1.1.0
 tzdata>=2025.2
 zeroconf>=0.154.0
+paramiko==5.1.0

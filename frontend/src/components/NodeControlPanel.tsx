@@ -152,11 +152,20 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
     queryKey: ['node-history', device.id],
     queryFn: () => api.deviceHistory(device.id),
     enabled: tab === 'history',
+    refetchInterval: tab === 'history' && device.managed ? 10_000 : false,
   })
 
   const liveDevice = statusQuery.data?.device ?? device
   const isOnline = statusQuery.data ? statusQuery.data.online : device.online
   const metrics = statusQuery.data?.metrics
+  const info = statusQuery.data?.info
+  const current = !!info?.revision && info.revision === info.available_revision
+  useEffect(() => {
+    if (liveDevice.managed && liveDevice.last_sent_at) {
+      setPreviewFailed(false)
+      setPreviewTs(Date.now())
+    }
+  }, [liveDevice.managed, liveDevice.last_sent_at])
 
   function flash(type: 'ok' | 'err', text: string) {
     setNotice({ type, text })
@@ -209,7 +218,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
     setNotice(null)
     try {
       await api.uploadDirectToNode(device.id, file)
-      flash('ok', `Sent "${file.name}" to ${liveDevice.friendly_name}.`)
+      flash('ok', device.managed ? 'Photo queued. The preview will update after the display refreshes.' : `Sent "${file.name}" to ${liveDevice.friendly_name}.`)
       setPreviewFailed(false)
       setPreviewTs(Date.now())
       historyQuery.refetch()
@@ -312,7 +321,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
               </span>
               {liveDevice.node_version && (
                 <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-600">
-                  inky-node {liveDevice.node_version}
+                  {liveDevice.node_version}
                 </span>
               )}
             </div>
@@ -341,6 +350,12 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
         </div>
       </div>
 
+      {liveDevice.managed && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white px-4 py-3 text-xs text-stone-600">
+          <span>{liveDevice.frame_pending ? 'Waiting for the Pi to confirm the new image…' : 'This display checks in automatically.'}</span>
+          <a className="font-medium underline" href={`http://${liveDevice.address}/`} target="_blank" rel="noreferrer">Open local status page ↗</a>
+        </div>
+      )}
       {notice && (
         <div
           className={`rounded-xl border px-4 py-3 text-sm ${
@@ -397,7 +412,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
               ) : (
                 <div className="flex flex-col items-center gap-2 text-stone-400">
                   <ImageIcon className="h-8 w-8" />
-                  <span className="text-xs">No live screen preview available</span>
+                  <span className="text-xs">{device.managed ? 'Send a photo to see the first preview' : 'No live screen preview available'}</span>
                 </div>
               )}
             </div>
@@ -467,7 +482,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                 ['logs', 'Live Logs', Terminal],
                 ['history', 'Send History', History],
               ] as const
-            ).map(([key, label, Icon]) => (
+            ).filter(([key]) => !device.managed || key !== 'logs').map(([key, label, Icon]) => (
               <button
                 key={key}
                 type="button"
@@ -523,25 +538,27 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
               <div className="rounded-2xl border border-stone-200 bg-white p-5">
                 <h3 className="mb-1 text-sm font-semibold text-stone-900">System Administration</h3>
                 <p className="mb-4 text-xs text-stone-500">
-                  Remote maintenance commands executed directly on this Raspberry Pi node.
+                  {device.managed ? `Pi app ${String(info?.revision || '…').slice(0, 8)} · ${String(info?.os || 'Raspberry Pi OS')} · ${current ? 'Up to date' : info?.revision ? 'Update available' : 'Checking release'}`
+                    : 'Remote maintenance commands executed directly on this Raspberry Pi node.'}
                 </p>
 
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div className={`grid grid-cols-1 gap-2.5 ${device.managed ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
                   <button
                     type="button"
                     disabled={busyAction !== null}
                     onClick={() =>
                       handleAction(
                         'update',
-                        `Pull the latest inky-node update and restart ${liveDevice.friendly_name}?`,
+                        `Install the tested display update on ${liveDevice.friendly_name}?`,
                       )
                     }
                     className="flex items-center justify-center gap-1.5 rounded-xl border border-stone-200 px-3 py-2.5 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    {busyAction === 'update' ? 'Updating…' : 'Update inky-node'}
+                    {busyAction === 'update' ? 'Updating…' : 'Update now'}
                   </button>
 
+                  {!device.managed && (
                   <button
                     type="button"
                     disabled={busyAction !== null}
@@ -557,6 +574,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                     {busyAction === 'system_update' ? 'Upgrading…' : 'OS Update'}
                   </button>
 
+                  )}
                   <button
                     type="button"
                     disabled={busyAction !== null}
@@ -577,11 +595,11 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                   <div>
                     <h3 className="flex items-center gap-2 text-sm font-semibold text-stone-900">
                       <CalendarClock className="h-4 w-4 text-stone-500" />
-                      Scheduled OS &amp; Node Updates
+                      {device.managed ? 'Automatic display updates' : 'Scheduled OS & Node Updates'}
                     </h3>
                     <p className="mt-0.5 text-xs text-stone-500">
-                      Tell this Raspberry Pi when to pull Raspberry Pi OS and/or inky-node updates
-                      automatically.
+                      {device.managed ? 'Install tested app and driver releases during this window. Security patches run separately on the Pi.'
+                        : 'Choose when this Pi installs software and system updates.'}
                     </p>
                   </div>
                   <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-stone-700">
@@ -602,6 +620,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                         What to Update
                       </label>
                       <select
+                        disabled={device.managed}
                         value={autoUpdateKind}
                         onChange={(e) =>
                           setAutoUpdateKind(e.target.value as 'app' | 'os' | 'both')
@@ -610,7 +629,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                       >
                         <option value="both">inky-node + Raspberry Pi OS</option>
                         <option value="os">Raspberry Pi OS only</option>
-                        <option value="app">inky-node app only</option>
+                        <option value="app">Display app and driver</option>
                       </select>
                     </div>
                     <div>
@@ -698,6 +717,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                     <input
                       type="text"
                       required
+                      readOnly={device.managed}
                       value={address}
                       onChange={(e) => setAddress(e.target.value)}
                       className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
@@ -710,6 +730,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                     <input
                       type="text"
                       required
+                      readOnly={device.managed}
                       value={resolution}
                       onChange={(e) => setResolution(e.target.value)}
                       className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
@@ -730,6 +751,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                   </div>
                 </div>
 
+                {!device.managed && (
                 <div>
                   <label className="mb-1 block text-xs font-medium text-stone-600">
                     Node API Token {liveDevice.has_token ? '(configured — leave blank to keep)' : '(optional)'}
@@ -743,6 +765,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                   />
                 </div>
 
+                )}
                 <div>
                   <label className="mb-1 block text-xs font-medium text-stone-600">Badge Color</label>
                   <div className="flex gap-2">
@@ -841,7 +864,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                         className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
                           row.status === 'success'
                             ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-red-50 text-red-700'
+                            : row.status === 'error' ? 'bg-red-50 text-red-700' : 'bg-stone-100 text-stone-600'
                         }`}
                       >
                         {row.status}

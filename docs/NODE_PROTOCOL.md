@@ -8,9 +8,9 @@ InkyDocker communicates exclusively with **`inky-node` v1** (`/api/v1/*`) endpoi
 
 ## 1. Zero-Config Discovery & Pairing
 
-`inky-node` can connect to InkyDocker in any of three ways (all supported simultaneously):
+New installations use [managed display setup](#managed-display-setup). Existing standalone nodes can use the following discovery methods.
 
-### Option A: Self-Registration / Heartbeat (Recommended — works across Docker bridge networks)
+### Self-registration for legacy nodes
 
 On startup (and optionally every 60–300 seconds as a heartbeat), `inky-node` sends:
 
@@ -38,7 +38,7 @@ X-Pairing-Token: <INKY_PAIRING_TOKEN>
 ```
 
 - `address` is optional: if omitted, InkyDocker automatically infers `<remote_ip>:<port>` from the request.
-- If `auto_adopt: true` and `X-Pairing-Token` matches the Hub's pairing token (shown in **Displays → New Pi Setup**), InkyDocker immediately adds the display and returns `201 Created` (`{"status": "adopted", "adopted": true, "device": ...}`).
+- If `auto_adopt: true` and `X-Pairing-Token` matches the Hub's pairing token (available through the legacy setup-info API), InkyDocker immediately adds the display and returns `201 Created` (`{"status": "adopted", "adopted": true, "device": ...}`).
 - Without `auto_adopt` (or without a pairing token), InkyDocker places the node in the **Ready to Connect** discovery bar (`202 Accepted`) for 1-click **Connect** in the UI.
 - Subsequent calls from an already-adopted `node_id` update its `online` status, `last_seen_at`, and IP `address` automatically (`200 OK`, `{"status": "updated"}`).
 
@@ -65,9 +65,21 @@ X-Pairing-Token: <INKY_PAIRING_TOKEN>
 
 InkyDocker probes `GET /api/v1/info` (falling back to `GET /display_info`) when scanning a subnet or clicking **Detect**.
 
-### SD card downloads
+### Managed display setup
 
-**Displays → New Pi Setup** serves the SD card image in the running hub. A separate, private download configures the display. See the [installation steps](../README.md#install-a-pi-display).
+Follow the [illustrated setup guide](PI_SETUP.md). Managed Pis use an outbound connection so the hub requires SSH reachability only during the guided installation. Legacy nodes still support the other discovery paths.
+
+1. `POST /api/v1/pi/identify` resolves a single private IPv4 target and returns its SSH host key fingerprint. `POST /api/v1/pi/setup` rechecks that key before password authentication and sends the verified installer through SSH. The alternative command uses the same pinned release. The hub stores only the setup key digest, display name and progress. Unused keys expire after 24 hours.
+2. The operator polls `GET /api/v1/pi/setup/<id>`. A DELETE revokes an unclaimed key. Installation, reboot, display detection and first image events come from the Pi.
+3. Only `POST /api/v1/pi/check-in` uses device authentication at the proxy. The hub verifies `X-Inky-Key` on every request. On first successful registration, the Pi sends the digest of a locally generated permanent key. The hub atomically replaces the one-use key digest. Deleting the device also revokes the permanent key.
+4. Check-ins fetch one pending JPEG, already cropped, oriented and resized for the display. The client sends the last successfully shown frame ID with its next request. The hub updates the preview and send history on confirmation. When offline, only the newest queued frame remains pending.
+5. The hub queues app updates for the requested maintenance window. The Pi checks the official repository and requires a fast-forward to the hub’s exact revision. It prepares the new environment before restarting, verifies the revision via its local API and attempts to restore the previous checkout and environment if the new service fails to start.
+
+For Traefik, use a separate higher-priority router targeting the same service. Match the exact hostname, the path `/api/v1/pi/check-in` and the POST method together. Retain the IP allowlist and normal response headers. Keep dashboard login on every other route, including identify, setup and legacy announce.
+
+### Legacy SD card downloads
+
+The compatibility API still serves the packaged SD image and first-boot files. The guided setup uses Raspberry Pi Imager and SSH.
 
 - `GET /api/v1/devices/setup-info` includes the tested Pi revision, driver version and, when packaged, the SD image filename, byte count and SHA-256. It also includes the private pairing token and SSH installer command.
 - `GET /api/v1/devices/setup-image/<filename>` serves only that release's compressed image with byte-range support. The generic image has no pairing token or Wi-Fi credentials. On Ethernet it can install standalone.
@@ -75,7 +87,7 @@ InkyDocker probes `GET /api/v1/info` (falling back to `GET /display_info`) when 
 - `format=firstrun` generates an equivalent script for an existing system. Run `sudo bash firstrun.sh` on the Pi. Copying a shell script to an arbitrary boot partition does not by itself run it.
 - `format=env` only configures pairing on an installed node. On boot rpiinky imports `inky-node.env` from the boot partition to `/etc/inky-node/config.env` with mode 600 and removes the boot copy. It announces to the configured URL on startup and every five minutes.
 
-The bundled rpiinky app provides v1 info, image, orientation and preview endpoints on port 80. Other optional node capabilities below depend on the node implementation. Keep the Pi on a trusted LAN. Its local administration interface has no login.
+In standalone mode the bundled rpiinky app provides v1 info, image, orientation and preview endpoints on port 80. Other optional node capabilities below depend on the node implementation. Keep the Pi on a trusted LAN. Its local administration interface has no login.
 
 ### Updating the release
 
