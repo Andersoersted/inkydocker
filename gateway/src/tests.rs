@@ -96,6 +96,7 @@ async fn protected_fixture(auth: Option<dashboard::Credentials>) -> Fixture {
     let stage = Arc::new(AtomicUsize::new(0));
     let backend = Router::new()
         .route("/api/v1/pi/internal/{action}", post(mock))
+        .route("/stream", post(|body: Body| async move { body }))
         .route(
             "/echo",
             post(|headers: HeaderMap, data: Bytes| async move {
@@ -242,6 +243,33 @@ async fn malformed_or_cross_device_request_is_never_dispatched() {
         ));
         assert_eq!(f.stage.load(Ordering::SeqCst), 1);
     }
+}
+
+#[tokio::test]
+async fn proxy_delivers_first_response_chunk_before_upload_finishes() {
+    let f = fixture().await;
+    let (writer, reader) = tokio::sync::mpsc::channel(1);
+    let stream = tokio_stream::wrappers::ReceiverStream::new(reader);
+    writer.send(Ok::<_, Infallible>("a")).await.unwrap();
+    // Withhold the trailing bytes until the echo reaches us. Buffering in
+    // either direction would leave both peers waiting for each other.
+    timeout(LIMIT, async {
+        let mut reply = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .post(format!("http://{}/stream", f.url))
+            .body(reqwest::Body::wrap_stream(stream))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(reply.chunk().await.unwrap().unwrap(), "a");
+        writer.send(Ok("b")).await.unwrap();
+        drop(writer);
+        assert_eq!(reply.bytes().await.unwrap(), "b");
+    })
+    .await
+    .expect("proxy buffered the stream");
 }
 
 #[tokio::test]

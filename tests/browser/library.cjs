@@ -142,8 +142,41 @@ async function run(browser) {
   await label('Failed').last().waitFor()
   assert.equal(await preview.getAttribute('src'), before)
   await snapshot('failed-history')
+
+  // The fake panel and source image are both 800 × 480. Zooming to 2× and
+  // dragging right should move the saved 400 × 240 source window left.
+  await button('Library').click()
+  await page.getByLabel('Search Library').fill('Landscape 0001')
+  await title('Landscape 0001').waitFor()
+  await page.getByTitle('Crop & Edit').click()
+  const zoom = page.getByLabel('Crop zoom')
+  await page.locator('.reactEasyCrop_Image').evaluate(img => img.decode())
+  await zoom.fill('2')
+  await label('200%').waitFor()
+  const area = await page.locator('.reactEasyCrop_CropArea').boundingBox()
+  const x = area.x + area.width / 2
+  const y = area.y + area.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 60, y, { steps: 8 })
+  await page.mouse.up()
+  await snapshot('zoomed-crop')
+  async function saveCrop() {
+    await button('Save Only').click()
+    await label('Saved crop & metadata').waitFor()
+    const saved = await page.request.get(url + '/api/v1/content/1/crop?device_id=1')
+    return (await saved.json()).crop
+  }
+  const crop = await saveCrop()
+  assert.deepEqual([crop.width, crop.height, crop.y], [400, 240, 120])
+  assert(crop.x > 0 && crop.x < 200)
+  await button('Close crop studio').click()
+  await page.getByTitle('Crop & Edit').click()
+  await label('200%').waitFor()
+  const reopened = await saveCrop()
+  assert.deepEqual([reopened.x, reopened.y, reopened.width, reopened.height], [crop.x, 120, 400, 240])
   assert.deepEqual(errors, [])
-  console.log('PASS 5,000 photos, idle, paging, SSE reconnect, album, favorites, crop, ordered rotation, live delivery, unchanged and failed refresh')
+  console.log('PASS 5,000 photos, idle, paging, SSE reconnect, album, favorites, crop zoom/drag/restore, ordered rotation, live delivery, unchanged and failed refresh')
 }
 
 ;(async () => {

@@ -1,6 +1,6 @@
 # Inky release checks
 
-The software is ready for a first physical test. The Pi release ID is `ec552aad07154ca3222bd4f5014bb2b26d3237d475510c609e6d5f0cb5e47e5d`. Both Linux hub images contain both signed agent packages. The installer uses the Pi OS userspace to select a package.
+The software is ready for a first physical test. The Pi release ID is `b1887db94d38df917022d95e774de7becfa284a0d5b2a64c2f87d650bd6e4e12`. Both Linux hub images contain both signed agent packages. The installer uses the Pi OS userspace to select a package.
 
 | Target | Build | Checked here |
 | --- | --- | --- |
@@ -40,18 +40,19 @@ Use an HTTPS reverse proxy on the same host to reach port 5001, with the [device
 
 ## Software evidence from 12 December 2026
 
-- 98 hub Python tests, 52 Pi Python tests, 2 installer tests and 10 Rust tests passed. Rust formatting and strict Clippy passed. Both production UI builds and the container health checks passed.
+- 100 hub Python tests, 52 Pi Python tests, 2 installer tests and 12 Rust tests passed. Rust formatting and strict Clippy passed. Both production UI builds and the container health checks passed.
+- Trivy 0.77.0 reported zero critical or high findings on both CPU images. Each retained 27 medium, 12 low and 6 unclassified entries in Debian packages. The scan had no fixed version for those entries. Scans can miss bundled libraries and software compiled from source. The [image benchmark](../benchmarks/README.md) includes CPU time, quality metrics and limitations.
 - The browser fixture used the packaged UI, real gateway and agent, and a simulated worker. It checked a 5,000-photo library, bounded initial load, paging, reconnect, filtering, off-page crop and rotation, confirmed preview, repeated frames and failed refresh on desktop and mobile layouts.
-- Guided SSH exercised host identity verification, password authentication, sudo and the actual signed package over an isolated Docker network. Manual installation used the generated command under an unprivileged user. Both installed the locked wheels and ran the agent as the service user. Raspberry Pi configuration, systemd, reboot and the physical panel were simulated.
+- Before the dependency refresh, guided SSH exercised host identity verification, password authentication, sudo and the signed package over an isolated Docker network. Manual installation used the generated command under an unprivileged user. Both installed the locked wheels and ran the agent as the service user. Raspberry Pi configuration, systemd, reboot and the physical panel were simulated.
 - The table shows p95 milliseconds from the hub queue timestamp to recorded confirmation over HTTPS and WSS through an isolated reverse proxy. Each cell represents 100 sends. The ARM64 agent ran on Linux and the armhf agent used QEMU ARM1176 with Raspberry Pi OS libraries. Both used a simulated 800 × 480 worker with no panel delay. The idle worker did not time out during the burst.
 
 | Worker mode | ARM64 | ARMv6 emulation |
 | --- | ---: | ---: |
-| Warm | 14.8 | 14.5 |
-| Idle timeout | 13.5 | 15.1 |
-| On demand | 63.3 | 71.1 |
+| Warm | 29.0 | 22.2 |
+| Idle timeout | 22.0 | 22.4 |
+| On demand | 102.8 | 103.8 |
 
-One local mobile browser trace included a deliberate one-second simulated refresh. The hub logged a 4 ms render and 1,050 ms from queue to confirmation. The browser test observed **Displayed** 427 ms after confirmation. This is one same-host sample and includes the browser test polling delay.
+The table uses the second run. In the first run, while other checks were active, warm p95 reached 51.4 ms on ARM64 and 42.3 ms on ARMv6. Timing varies with VM load. These measurements do not establish a speedup over the previous build.
 
 Each run checked an extra scheduled repeat with no refresh and a failed display operation that preserved the previous preview. Another 100 sends passed against the emulated amd64 hub. These measurements exclude real Wi-Fi, physical panel time and browser rendering. Keep the warm default until the hardware comparison.
 

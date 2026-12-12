@@ -5,13 +5,20 @@ services:
       args:
         - USE_GPU=${USE_GPU:-false}
         - INSTALL_AI=${INSTALL_AI:-true}
-        - PYTHON_VERSION=${PYTHON_VERSION:-3.14}
     image: ${DOCKER_USERNAME:-yourusername}/inkydocker:${IMAGE_TAG:-latest}${IMAGE_SUFFIX:-}
     ports:
       - "${PORT:-5001}:5001"
     # Optional (Linux): uncomment network_mode: host to enable mDNS (_inkynode._tcp) auto-discovery.
     # Node self-registration (/api/v1/devices/announce) and Subnet Scan work in default bridge mode too.
     # network_mode: host
+    # Match the owner of the writable bind mounts. Docker creates missing
+    # directories as container root. The image itself defaults to UID 65532.
+    user: "${INKY_UID:-0}:${INKY_GID:-0}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=512m
     volumes:
       - ./data:/app/data
       - ./images:/app/images
@@ -27,16 +34,10 @@ services:
       - INKY_ALLOW_HTTP=${INKY_ALLOW_HTTP:-false}
       - BROWSERLESS_TOKEN=${BROWSERLESS_TOKEN:-}
       - AUTO_TAG_ON_UPLOAD=${AUTO_TAG_ON_UPLOAD:-true}
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:5001/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 20s
 
   # Optional: uncomment to run Browserless alongside InkyDocker for webpage screenshots
   # browserless:
-  #   image: ghcr.io/browserless/chromium:latest
+  #   image: ghcr.io/browserless/chromium@sha256:c6b12b56731ace76f35de778ca93b12a1fb9c2ad0925f2b14e8423c056a9b62c
   #   restart: unless-stopped
   #   environment:
   #     - TOKEN=${BROWSERLESS_TOKEN:-}

@@ -1,9 +1,13 @@
 """Regression checks for the SD image, download filenames and first-boot installer."""
 
-import shutil
-import pytest
 import hashlib
+import shutil
 import subprocess
+
+import pytest
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric import x25519
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from backend.services import pi_setup as pi
 
@@ -80,6 +84,25 @@ def test_only_verified_artifacts_are_served(client, tmp_path, monkeypatch):
     monkeypatch.setattr(pi, "ASSETS", tmp_path / "bad")
     (pi.ASSETS / "rpiinky-armhf.tar.gz").write_bytes(b"corrupt")
     with pytest.raises(RuntimeError, match="Incorrect packaged release"):
+        pi.verify_release()
+
+
+@pytest.mark.parametrize("filename,exception", [
+    ("manifest.sig", InvalidSignature),
+    ("release.pem", ValueError),
+])
+def test_release_requires_a_valid_ed25519_signature(tmp_path, monkeypatch, filename, exception):
+    shutil.copytree(pi.ASSETS, tmp_path / "release")
+    monkeypatch.setattr(pi, "ASSETS", tmp_path / "release")
+    if filename == "manifest.sig":
+        replacement = bytes(64)
+    else:
+        key = x25519.X25519PrivateKey.generate().public_key()
+        replacement = key.public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
+    (pi.ASSETS / filename).write_bytes(replacement)
+    # Exercise signature verification even when every individual digest matches.
+    monkeypatch.setitem(pi.FILES, filename, hashlib.sha256(replacement).hexdigest())
+    with pytest.raises(exception):
         pi.verify_release()
 
 
