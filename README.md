@@ -39,6 +39,10 @@ After upgrading the hub, install the matching Pi update from **Displays → Mana
 
 The hub corrects orientation, converts embedded colour profiles to sRGB, crops the full-size source, resizes with Lanczos, and dithers once at panel size. The Pi verifies the indexed PNG and passes the seven ink indices to its driver. Other controllers and older agents receive JPEG at quality 95 with full chroma resolution. Crop Studio warns when a crop needs enlarging. Choose **Fit Whole Image** to keep a small source at its native size with a matte.
 
+For a one-display comparison, open **Library → Crop & Edit → Compare with Pimoroni**. Choose **Send Pimoroni Original**, wait for **Displayed**, then choose **Send hub version**. The second version uses the crop and profile currently in the editor, including unsaved edits. Neither test changes the saved photo settings or schedule. **Displays → Manage → Send History** identifies each version.
+
+**Pimoroni Original** reproduces the [Inky 2.7.1 seven-colour example](https://github.com/pimoroni/inky/blob/v2.7.1/examples/7color/image.py) on the hub. It resizes the whole library original with Pillow's default RGB resize and uses the AC073TC1A palette at 0.5 saturation. It skips cropping, colour correction and sharpening. The Pi receives the resulting lossless ink pattern as usual. Other aspect ratios stretch to fit, so use a 5:3 photo at 100% zoom for a landscape comparison with matching framing.
+
 Keep the images volume mounted. The hub reuses finished library photos from `/app/images/rendered` across restarts. The source digest, crop, orientation, geometry, output format, profile and renderer version determine reuse. Draft previews do not write files. Changing framing produces a new version on the next saved preview or send. Deleting the library photo removes the associated renders. One-off uploads only retain the most recent confirmed preview. The data volume retains the delivery queue and latest confirmed frame.
 
 ### Optional: Webpage Screenshots (Browserless)

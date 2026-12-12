@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import uuid
@@ -17,6 +18,7 @@ from backend.models import AppSettings, ContentItem, CropConfig, Device, ImmichA
 from backend.services.ai_tagger import ModelNotReady, tagging_queue
 from backend.services.device_client import DeviceCommunicationError
 from backend.services.display_pipeline import (
+    comparison_frame,
     get_crop_for_device,
     refresh_content_item,
     render_preview_bytes,
@@ -29,7 +31,8 @@ from backend.services.image_processing import (
     display_rgb,
     save_thumbnail,
 )
-from backend.services.photo_frames import DEFAULT_PROFILE, PROFILES, frame_mime, remove_frames
+from backend.services.managed_pi import queue_frame
+from backend.services.photo_frames import DEFAULT_PROFILE, PROFILES, frame_mime, remove_frames, upright_preview
 from backend.services.path_helpers import safe_file_path, thumb_path_for
 from backend.services.providers import WIDGET_TYPES, capture_webpage_screenshot, render_widget
 from backend.services.time_helpers import utcnow
@@ -406,6 +409,49 @@ def preview_content(content_id: int):
         return current_app.response_class(frame, mimetype=frame_mime(frame), headers={"Cache-Control": "no-store"})
     except Exception as exc:
         return jsonify({"error": str(exc)}), 500
+
+
+@content_bp.post("/api/v1/content/<int:content_id>/compare/<any(preview,send):action>")
+def compare_photo(content_id: int, action: str):
+    """One-off tests bypass saved settings and never change scheduled rendering."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or type(data.get("device_id")) is not int:
+        return jsonify(error="Select a display."), 400
+    item = db.session.get(ContentItem, content_id)
+    device = db.session.get(Device, data["device_id"])
+    if not item or not device:
+        return jsonify(error="Photo or display not found."), 404
+
+    sending = action == "send"
+    try:
+        if data.get("method") == "pimoroni":
+            crop = None
+            label = "Pimoroni Original"
+        elif data.get("method") == "hub" and isinstance(data.get("crop"), dict):
+            crop = _crop_values(data["crop"])
+            label = "Hub · " + crop["photo_profile"].capitalize()
+        else:
+            return jsonify(error="Choose a comparison method."), 400
+        frame = comparison_frame(item, device, crop, sending=sending)
+    except (ValueError, TypeError, OverflowError) as exc:
+        return jsonify(error=str(exc)), 400
+    except OSError:
+        return jsonify(error="Could not read the original photo."), 422
+
+    # Never send a different frame if the source, orientation or settings changed.
+    digest = hashlib.sha256(frame).hexdigest()
+    if not sending:
+        return current_app.response_class(
+            upright_preview(frame, device.orientation), mimetype="image/png",
+            headers={"Cache-Control": "no-store", "X-Frame-SHA256": digest},
+        )
+    if data.get("digest") != digest:
+        return jsonify(error="The preview changed. Reopen the comparison before sending."), 409
+    try:
+        history = queue_frame(device, frame, label, item.id, require_idle=True)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 409
+    return jsonify(history=history.to_dict())
 
 
 @content_bp.route("/api/v1/content/<int:content_id>/send", methods=["POST"])

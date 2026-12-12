@@ -866,6 +866,8 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                         <p className="font-medium text-stone-800">
                           {row.content_title || row.message || 'Image push'}
                         </p>
+                        {device.managed && row.content_title && row.message && row.message !== row.content_title &&
+                          row.status !== 'error' && <p className="text-stone-600">{row.message}</p>}
                         {row.status === 'error' && row.content_title && (
                           <p className="text-red-700">{row.message}</p>
                         )}

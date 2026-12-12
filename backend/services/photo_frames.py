@@ -34,6 +34,20 @@ def frame_mime(data):
     return "image/png" if data.startswith(PNG) else "image/jpeg"
 
 
+def pimoroni_original(path: str, orientation: str) -> bytes:
+    """Reproduce Inky 2.7.1 examples/7color/image.py on the hub."""
+    with Image.open(path) as source:
+        # A file palette is not a set of panel indices. Decode to RGB before
+        # using Pillow's default resize, with no crop, ICC transform or filters.
+        image = source if source.mode == "RGB" else source.convert("RGB")
+        if orientation == "portrait":
+            image = image.transpose(Image.Transpose.ROTATE_270)
+        resized = image.resize((800, 480))
+    # The AC073TC1A driver uses this same palette at its default saturation.
+    # Use Pillow's public quantizer (the driver's private API fails on Pillow 13).
+    return _ink_png(resized)
+
+
 def encode_frame(image: Image.Image, indexed: bool, profile: str = DEFAULT_PROFILE) -> bytes:
     if not indexed:
         return image_to_jpeg_bytes(image, quality=95)
@@ -50,6 +64,10 @@ def encode_frame(image: Image.Image, indexed: bool, profile: str = DEFAULT_PROFI
         image = ImageEnhance.Color(image).enhance(1.24 if vivid else 1.06)
         image = image.filter(ImageFilter.UnsharpMask(radius=0.85, percent=65 if vivid else 45, threshold=4))
 
+    return _ink_png(image)
+
+
+def _ink_png(image: Image.Image) -> bytes:
     palette = Image.new("P", (1, 1))
     palette.putpalette(INKS + [255, 255, 255])
     frame = image.quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG)
