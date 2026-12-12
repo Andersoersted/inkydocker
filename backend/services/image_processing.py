@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import os
 from io import BytesIO
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
+
 from PIL import Image, ImageColor, ImageOps
 
 ALLOWED_UPLOAD_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp", "heic", "heif"}
@@ -22,7 +23,7 @@ def auto_orient_image(img: Image.Image) -> Image.Image:
         return img
 
 
-def parse_resolution(resolution_str: Optional[str]) -> Tuple[int, int]:
+def parse_resolution(resolution_str: str | None) -> tuple[int, int]:
     if not resolution_str or "x" not in resolution_str.lower():
         raise ValueError(f"Invalid resolution format: {resolution_str!r}")
     parts = resolution_str.lower().split("x", 1)
@@ -34,7 +35,7 @@ def parse_resolution(resolution_str: Optional[str]) -> Tuple[int, int]:
 
 def compute_centered_crop_box(
     orig_w: int, orig_h: int, target_ratio: float
-) -> Tuple[int, int, int, int]:
+) -> tuple[int, int, int, int]:
     orig_ratio = orig_w / orig_h
     if orig_ratio > target_ratio:
         new_width = max(1, int(round(orig_h * target_ratio)))
@@ -45,7 +46,7 @@ def compute_centered_crop_box(
     return (0, top, orig_w, top + new_height)
 
 
-def _parse_bg_color(color_str: Optional[str]) -> Tuple[int, int, int]:
+def _parse_bg_color(color_str: str | None) -> tuple[int, int, int]:
     try:
         rgb = ImageColor.getrgb(color_str or "#ffffff")
         return rgb[:3]
@@ -54,10 +55,10 @@ def _parse_bg_color(color_str: Optional[str]) -> Tuple[int, int, int]:
 
 
 def prepare_image_for_device(
-    image_path: str,
+    image_path: str | BytesIO,
     resolution: str,
     orientation: str = "landscape",
-    crop_info: Optional[Dict[str, Any]] = None,
+    crop_info: dict[str, Any] | None = None,
     rotate_for_hardware: bool = True,
 ) -> Image.Image:
     """
@@ -88,14 +89,14 @@ def prepare_image_for_device(
 
         if fit_mode == "contain":
             fitted = orig_img.copy()
-            fitted.thumbnail((target_width, target_height), Image.LANCZOS)
+            fitted.thumbnail((target_width, target_height), Image.Resampling.LANCZOS)
             canvas = Image.new("RGB", (target_width, target_height), bg_color)
             offset_x = (target_width - fitted.width) // 2
             offset_y = (target_height - fitted.height) // 2
             canvas.paste(fitted, (offset_x, offset_y))
             rendered = canvas
         else:
-            crop_box: Optional[Tuple[int, int, int, int]] = None
+            crop_box: tuple[int, int, int, int] | None = None
             if crop_info and all(
                 crop_info.get(k) is not None for k in ("x", "y", "width", "height")
             ):
@@ -103,7 +104,14 @@ def prepare_image_for_device(
                 y = float(crop_info["y"])
                 w = float(crop_info["width"])
                 h = float(crop_info["height"])
-                if x >= 0 and y >= 0 and w > 0 and h > 0 and (x + w) <= orig_w + 2 and (y + h) <= orig_h + 2:
+                if (
+                    x >= 0
+                    and y >= 0
+                    and w > 0
+                    and h > 0
+                    and (x + w) <= orig_w + 2
+                    and (y + h) <= orig_h + 2
+                ):
                     left = max(0, min(int(round(x)), orig_w - 1))
                     top = max(0, min(int(round(y)), orig_h - 1))
                     right = max(left + 1, min(int(round(x + w)), orig_w))
@@ -114,12 +122,12 @@ def prepare_image_for_device(
                 crop_box = compute_centered_crop_box(orig_w, orig_h, target_ratio)
 
             cropped = orig_img.crop(crop_box)
-            rendered = cropped.resize((target_width, target_height), Image.LANCZOS)
+            rendered = cropped.resize((target_width, target_height), Image.Resampling.LANCZOS)
 
         if is_portrait and rotate_for_hardware:
             final_img = rendered.rotate(-90, expand=True)
             if final_img.size != (dev_width, dev_height):
-                final_img = final_img.resize((dev_width, dev_height), Image.LANCZOS)
+                final_img = final_img.resize((dev_width, dev_height), Image.Resampling.LANCZOS)
             return final_img
 
         return rendered
@@ -130,7 +138,7 @@ def create_thumbnail(source_path: str, dest_path: str, max_size: int = 400) -> s
     os.makedirs(os.path.dirname(dest_path), exist_ok=True)
     with Image.open(source_path) as raw_img:
         img = auto_orient_image(raw_img)
-        img.thumbnail((max_size, max_size), Image.LANCZOS)
+        img.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
         if img.mode not in ("RGB", "RGBA"):
             img = img.convert("RGB")
         img.save(dest_path, format="WEBP", quality=82)

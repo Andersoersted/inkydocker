@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
-from typing import Optional
 
 from flask import current_app
 from PIL import Image
@@ -18,16 +16,22 @@ from backend.services.image_processing import (
     parse_resolution,
     prepare_image_for_device,
 )
+from backend.services.path_helpers import thumb_path_for
 from backend.services.providers import capture_webpage_screenshot, render_widget
+from backend.services.time_helpers import utcnow
 
 
-def get_crop_for_device(content_id: int, device_id: Optional[int]) -> Optional[dict]:
+def get_crop_for_device(content_id: int, device_id: int | None) -> dict | None:
     """Look up device-specific crop config, falling back to default (device_id=None)."""
     crop = None
     if device_id is not None:
-        crop = CropConfig.query.filter_by(content_id=content_id, device_id=device_id).first()
+        crop = db.session.scalars(
+            db.select(CropConfig).filter_by(content_id=content_id, device_id=device_id)
+        ).first()
     if crop is None:
-        crop = CropConfig.query.filter_by(content_id=content_id, device_id=None).first()
+        crop = db.session.scalars(
+            db.select(CropConfig).filter_by(content_id=content_id, device_id=None)
+        ).first()
     return crop.to_dict() if crop else None
 
 
@@ -60,10 +64,9 @@ def refresh_content_item(item: ContentItem, target_size: tuple[int, int] = (800,
     with Image.open(filepath) as img:
         item.width, item.height = img.size
     item.file_size = os.path.getsize(filepath)
-    item.updated_at = datetime.now(timezone.utc)
+    item.updated_at = utcnow()
 
-    thumb_path = os.path.join(thumb_folder, os.path.splitext(item.filename)[0] + ".webp")
-    create_thumbnail(filepath, thumb_path)
+    create_thumbnail(filepath, thumb_path_for(thumb_folder, item.filename))
     db.session.commit()
     return item
 
@@ -115,7 +118,7 @@ def send_content_to_device(
     image_bytes = image_to_jpeg_bytes(final_img, quality=95)
 
     try:
-        send_kwargs = {"extra_data": {"source": item.kind, "title": item.title}}
+        send_kwargs: dict = {"extra_data": {"source": item.kind, "title": item.title}}
         if device.api_token:
             send_kwargs["api_token"] = device.api_token
         send_image_to_device(
@@ -135,7 +138,7 @@ def send_content_to_device(
         db.session.commit()
         raise
 
-    now = datetime.now(timezone.utc)
+    now = utcnow()
     device.last_sent_content_id = item.id
     device.last_sent_at = now
     device.last_seen_at = now

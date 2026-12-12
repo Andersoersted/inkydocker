@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from io import BytesIO
 import re
 import shlex
-from typing import Any, Dict, Optional
+from typing import Any
 
 from flask import Blueprint, Response, jsonify, request
+from sqlalchemy import func
 
 from backend.extensions import db
 from backend.models import AppSettings, Device, SendHistory
@@ -27,6 +27,7 @@ from backend.services.device_client import (
 )
 from backend.services.image_processing import image_to_jpeg_bytes, prepare_image_for_device
 from backend.services.node_discovery import discovery_registry, scan_mdns, scan_subnet
+from backend.services.time_helpers import utcnow
 
 devices_bp = Blueprint("api_devices", __name__, url_prefix="/api/v1/devices")
 
@@ -34,11 +35,11 @@ BADGE_PALETTE = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899
 
 
 def _pick_next_color() -> str:
-    count = Device.query.count()
+    count = db.session.scalar(db.select(func.count()).select_from(Device)) or 0
     return BADGE_PALETTE[count % len(BADGE_PALETTE)]
 
 
-def _apply_info_to_device(device: Device, info: Dict[str, Any]) -> None:
+def _apply_info_to_device(device: Device, info: dict[str, Any]) -> None:
     if info.get("display_name"):
         device.display_name = str(info["display_name"])
     if info.get("resolution"):
@@ -52,21 +53,21 @@ def _apply_info_to_device(device: Device, info: Dict[str, Any]) -> None:
     if info.get("capabilities") is not None:
         device.capabilities = list(info["capabilities"])
     device.online = True
-    device.last_seen_at = datetime.now(timezone.utc)
+    device.last_seen_at = utcnow()
 
 
 def _normalize_addr_for_match(addr: str) -> str:
     return (addr or "").strip().lower().removeprefix("http://").removeprefix("https://").rstrip("/")
 
 
-def _find_existing_device(node_id: Optional[str], address: Optional[str]) -> Optional[Device]:
+def _find_existing_device(node_id: str | None, address: str | None) -> Device | None:
     if node_id:
-        existing = Device.query.filter_by(node_id=node_id).first()
+        existing = db.session.scalars(db.select(Device).filter_by(node_id=node_id)).first()
         if existing:
             return existing
     norm_addr = _normalize_addr_for_match(address or "")
     if norm_addr:
-        for dev in Device.query.all():
+        for dev in db.session.scalars(db.select(Device)).all():
             if _normalize_addr_for_match(dev.address) == norm_addr:
                 return dev
     return None
@@ -292,7 +293,7 @@ def announce_node():
         if api_token and token_valid:
             existing.api_token = api_token
         existing.online = True
-        existing.last_seen_at = datetime.now(timezone.utc)
+        existing.last_seen_at = utcnow()
         db.session.commit()
         return jsonify({"status": "updated", "adopted": True, "device": existing.to_dict()}), 200
 
@@ -310,7 +311,7 @@ def announce_node():
             hostname=hostname,
             node_version=node_version,
             api_token=api_token,
-            last_seen_at=datetime.now(timezone.utc),
+            last_seen_at=utcnow(),
         )
         if capabilities:
             device.capabilities = capabilities
@@ -349,7 +350,7 @@ def discover_nodes():
     except ValueError:
         port = 5000
 
-    scan_error: Optional[str] = None
+    scan_error: str | None = None
     if do_scan:
         scan_mdns(timeout=2.0)
     if subnet:
@@ -359,7 +360,7 @@ def discover_nodes():
             scan_error = str(exc)
 
     nodes = discovery_registry.list_nodes()
-    devices = Device.query.all()
+    devices = db.session.scalars(db.select(Device)).all()
     by_node_id = {d.node_id: d.id for d in devices if d.node_id}
     by_addr = {_normalize_addr_for_match(d.address): d.id for d in devices}
 
@@ -372,7 +373,7 @@ def discover_nodes():
         ) or by_addr.get(_normalize_addr_for_match(n.get("address", "")))
         enriched.append({**n, "adopted": dev_id is not None, "device_id": dev_id})
 
-    payload: Dict[str, Any] = {"nodes": enriched}
+    payload: dict[str, Any] = {"nodes": enriched}
     if scan_error:
         payload["error"] = scan_error
     return jsonify(payload), 200
@@ -398,7 +399,7 @@ def adopt_node():
         return jsonify({"device": existing.to_dict(), "already_adopted": True}), 200
 
     # Try live probe for freshest metadata, fall back gracefully to cached discovery info
-    live_info: Optional[Dict[str, Any]] = None
+    live_info: dict[str, Any] | None = None
     try:
         live_info = fetch_display_info(address, timeout=5.0, api_token=api_token)
     except DeviceCommunicationError:
@@ -430,7 +431,7 @@ def adopt_node():
         hostname=(live_info or {}).get("hostname") or (cached or {}).get("hostname"),
         node_version=(live_info or {}).get("node_version") or (cached or {}).get("node_version") or "1.0",
         api_token=api_token,
-        last_seen_at=datetime.now(timezone.utc),
+        last_seen_at=utcnow(),
     )
     caps = (live_info or {}).get("capabilities") or (cached or {}).get("capabilities") or []
     if caps:
@@ -449,7 +450,7 @@ def adopt_node():
 
 @devices_bp.route("", methods=["GET"])
 def list_devices():
-    devices = Device.query.order_by(Device.id.asc()).all()
+    devices = db.session.scalars(db.select(Device).order_by(Device.id.asc())).all()
     return jsonify({"devices": [d.to_dict() for d in devices]}), 200
 
 
@@ -576,7 +577,7 @@ def test_device(device_id: int):
         online = check_device_online(device.address, timeout=5.0, api_token=device.api_token)
         device.online = online
         if online:
-            device.last_seen_at = datetime.now(timezone.utc)
+            device.last_seen_at = utcnow()
     db.session.commit()
     return jsonify({"online": online, "device": device.to_dict()}), 200
 
@@ -586,12 +587,12 @@ def device_history(device_id: int):
     device = db.session.get(Device, device_id)
     if not device:
         return jsonify({"error": "Device not found"}), 404
-    rows = (
-        SendHistory.query.filter_by(device_id=device_id)
+    rows = db.session.scalars(
+        db.select(SendHistory)
+        .filter_by(device_id=device_id)
         .order_by(SendHistory.sent_at.desc())
         .limit(25)
-        .all()
-    )
+    ).all()
     return jsonify({"history": [r.to_dict() for r in rows]}), 200
 
 
@@ -607,9 +608,9 @@ def node_status(device_id: int):
     if not device:
         return jsonify({"error": "Device not found"}), 404
 
-    info: Optional[Dict[str, Any]] = None
-    metrics: Dict[str, Any] = {"supported": False}
-    error: Optional[str] = None
+    info: dict[str, Any] | None = None
+    metrics: dict[str, Any] = {"supported": False}
+    error: str | None = None
 
     try:
         info = fetch_display_info(device.address, timeout=5.0, api_token=device.api_token)
@@ -739,7 +740,7 @@ def quick_upload_to_node(device_id: int):
     except Exception as exc:
         return jsonify({"error": f"Failed to process image: {exc}"}), 400
 
-    now = datetime.now(timezone.utc)
+    now = utcnow()
     device.online = True
     device.last_seen_at = now
     device.last_sent_at = now

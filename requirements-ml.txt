@@ -1,4 +1,4 @@
 # CPU photo tagging. GPU builds substitute the CUDA runtime in Dockerfile.
-numpy>=1.26,<3
+numpy>=2.0,<3
 tokenizers>=0.21,<1
 onnxruntime>=1.22,<2

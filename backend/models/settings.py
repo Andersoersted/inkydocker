@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import secrets
+from typing import Optional
+
+from sqlalchemy import Boolean, Float, Integer, String
+from sqlalchemy.orm import Mapped, mapped_column
+
 from backend.extensions import db
 
 
@@ -13,30 +18,36 @@ def generate_pairing_token() -> str:
 class AppSettings(db.Model):
     __tablename__ = "app_settings"
 
-    id = db.Column(db.Integer, primary_key=True)
-    browserless_url = db.Column(db.String(256), nullable=True, default="http://browserless:3000")
-    browserless_token = db.Column(db.String(256), nullable=True, default="")
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    browserless_url: Mapped[Optional[str]] = mapped_column(
+        String(256), nullable=True, default="http://browserless:3000"
+    )
+    browserless_token: Mapped[Optional[str]] = mapped_column(String(256), nullable=True, default="")
 
-    ai_enabled = db.Column(db.Boolean, default=True, nullable=False)
-    ai_model = db.Column(db.String(32), default="medium", nullable=False)  # small | medium | large
-    ai_max_tags = db.Column(db.Integer, default=5, nullable=False)
-    ai_min_confidence = db.Column(db.Float, default=0.15, nullable=False)
+    ai_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    ai_model: Mapped[str] = mapped_column(String(32), default="medium", nullable=False)
+    ai_max_tags: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
+    ai_min_confidence: Mapped[float] = mapped_column(Float, default=0.15, nullable=False)
 
-    default_location = db.Column(db.String(128), default="Copenhagen", nullable=False)
+    default_location: Mapped[str] = mapped_column(String(128), default="Copenhagen", nullable=False)
 
     # Hub pairing / node onboarding
-    pairing_token = db.Column(db.String(128), nullable=True, default=generate_pairing_token)
-    hub_url = db.Column(db.String(256), nullable=True, default="")
+    pairing_token: Mapped[Optional[str]] = mapped_column(
+        String(128), nullable=True, default=generate_pairing_token
+    )
+    hub_url: Mapped[Optional[str]] = mapped_column(String(256), nullable=True, default="")
 
     # Immich photo sync
-    immich_url = db.Column(db.String(512), nullable=True, default="")
-    immich_api_key = db.Column(db.String(512), nullable=True, default="")
-    immich_download_quality = db.Column(db.String(20), nullable=False, default="preview")
-    immich_sync_interval_minutes = db.Column(db.Integer, nullable=False, default=60)
+    immich_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True, default="")
+    immich_api_key: Mapped[Optional[str]] = mapped_column(String(512), nullable=True, default="")
+    immich_download_quality: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="preview"
+    )
+    immich_sync_interval_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
 
     @classmethod
-    def get_singleton(cls) -> "AppSettings":
-        settings = cls.query.first()
+    def get_singleton(cls) -> AppSettings:
+        settings = db.session.scalars(db.select(cls)).first()
         if not settings:
             settings = cls(pairing_token=generate_pairing_token())
             db.session.add(settings)

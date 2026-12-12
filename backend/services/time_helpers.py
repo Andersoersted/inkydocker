@@ -1,13 +1,17 @@
-"""Timezone and schedule recurrence utilities."""
+"""Timezone, UTC timestamp, and schedule recurrence utilities."""
 
 from __future__ import annotations
 
 import os
-from datetime import datetime, timedelta
-from typing import Optional
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 DEFAULT_TIMEZONE = "Europe/Copenhagen"
+
+
+def utcnow() -> datetime:
+    """Return the current timezone-aware UTC datetime."""
+    return datetime.now(timezone.utc)
 
 
 def get_timezone() -> ZoneInfo:
@@ -38,8 +42,8 @@ def parse_iso_datetime(dt_str: str) -> datetime:
 def compute_next_run(
     current_dt: datetime,
     rule_type: str,
-    interval_minutes: Optional[int] = None,
-) -> Optional[datetime]:
+    interval_minutes: int | None = None,
+) -> datetime | None:
     """Compute the next run datetime for a schedule rule, or None for one-time rules."""
     rt = (rule_type or "once").strip().lower()
     if rt == "once":

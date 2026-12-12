@@ -245,19 +245,3 @@ def test_switch_during_inference_discards_old_result(client, worker, monkeypatch
     tags = client.get(f"/api/v1/content/{photo}").get_json()["item"]["tags"]
     assert tags[:3] == ["immich:Trip", "dog", "beach"]
     assert "old" not in tags
-
-
-def test_legacy_database_upgrades_without_losing_tags(app, client):
-    from backend.app import _ensure_schema_columns
-    from sqlalchemy import text
-
-    photo = _upload(client)
-    client.patch(f"/api/v1/content/{photo}", json={"tags": ["immich:Trip", "Tom"]})
-    with app.app_context():
-        db.session.execute(text("ALTER TABLE content_items DROP COLUMN ai_tags"))
-        db.session.commit()
-        _ensure_schema_columns()
-        _ensure_schema_columns()
-        item = db.session.get(ContentItem, photo)
-        assert item.ai_tags is None
-        assert item.tag_list == ["immich:Trip", "Tom"]

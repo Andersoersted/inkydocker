@@ -4,19 +4,15 @@ from __future__ import annotations
 
 import logging
 import os
-import warnings
-from typing import Any, Dict, Optional
+from typing import Any
 
 from flask import Flask, jsonify, send_from_directory
-from sqlalchemy import inspect, text
 
 from backend.api import content_bp, devices_bp, immich_bp, schedules_bp, settings_bp
 from backend.config import Config
-from backend.extensions import db, migrate
+from backend.extensions import db
 from backend.services.ai_tagger import BackgroundTaggingQueue
 from backend.services.scheduler_service import scheduler_manager
-
-warnings.filterwarnings("ignore", category=FutureWarning)
 
 try:
     import pillow_heif
@@ -26,50 +22,9 @@ except ImportError:
     pass
 
 
-def _ensure_schema_columns() -> None:
-    """Safely add newly introduced columns to existing SQLite tables."""
-    inspector = inspect(db.engine)
-    migrations = {
-        "devices": {
-            "node_id": "VARCHAR(128)",
-            "hostname": "VARCHAR(128)",
-            "node_version": "VARCHAR(64)",
-            "api_token": "VARCHAR(256)",
-            "capabilities_json": "TEXT",
-            "last_seen_at": "DATETIME",
-            "auto_update_enabled": "BOOLEAN DEFAULT 0",
-            "auto_update_kind": "VARCHAR(32) DEFAULT 'both'",
-            "auto_update_day": "VARCHAR(16) DEFAULT 'sun'",
-            "auto_update_time": "VARCHAR(8) DEFAULT '03:00'",
-            "last_update_at": "DATETIME",
-            "last_update_status": "VARCHAR(32)",
-            "last_update_message": "TEXT",
-        },
-        "content_items": {"ai_tags": "TEXT"},
-        "app_settings": {
-            "pairing_token": "VARCHAR(128)",
-            "hub_url": "VARCHAR(256)",
-            "immich_url": "VARCHAR(512) DEFAULT ''",
-            "immich_api_key": "VARCHAR(512) DEFAULT ''",
-            "immich_download_quality": "VARCHAR(20) DEFAULT 'preview'",
-            "immich_sync_interval_minutes": "INTEGER DEFAULT 60",
-        },
-    }
-    for table_name, columns in migrations.items():
-        if not inspector.has_table(table_name):
-            continue
-        existing = {col["name"] for col in inspector.get_columns(table_name)}
-        for col_name, col_type in columns.items():
-            if col_name not in existing:
-                db.session.execute(
-                    text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}")
-                )
-    db.session.commit()
-
-
 def create_app(
     config_class: type = Config,
-    config_overrides: Optional[Dict[str, Any]] = None,
+    config_overrides: dict[str, Any] | None = None,
 ) -> Flask:
     app = Flask(__name__, static_folder=None)
     app.config.from_object(config_class)
@@ -86,7 +41,6 @@ def create_app(
             os.makedirs(folder, exist_ok=True)
 
     db.init_app(app)
-    migrate.init_app(app, db)
 
     app.register_blueprint(devices_bp)
     app.register_blueprint(content_bp)
@@ -96,7 +50,6 @@ def create_app(
 
     with app.app_context():
         db.create_all()
-        _ensure_schema_columns()
         app.extensions["tagging_queue"] = BackgroundTaggingQueue(app)
 
     scheduler_manager.init_app(app)

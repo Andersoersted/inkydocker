@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import timedelta, timezone
+from typing import Any
 
 from flask import current_app
+from sqlalchemy import func
 
 from backend.extensions import db
 from backend.models import AppSettings, ContentItem, ImmichAlbum, ImmichAsset
@@ -19,7 +20,8 @@ from backend.services.immich_client import (
     build_local_filename,
     save_image_bytes_as_jpeg,
 )
-from backend.services.path_helpers import safe_file_path
+from backend.services.path_helpers import safe_file_path, thumb_path_for
+from backend.services.time_helpers import utcnow
 
 logger = logging.getLogger("inkydocker.immich")
 
@@ -30,19 +32,14 @@ def make_album_tag(album_name: str) -> str:
     return f"immich:{clean}" if clean else "immich"
 
 
-def _merge_tag(existing_tags: Optional[str], tag: str) -> str:
+def _merge_tag(existing_tags: str | None, tag: str) -> str:
     parts = [t.strip() for t in (existing_tags or "").split(",") if t.strip()]
     if tag.lower() not in {p.lower() for p in parts}:
         parts.append(tag)
     return ", ".join(parts)
 
 
-def _thumb_path_for(filename: str) -> str:
-    base = os.path.splitext(filename)[0]
-    return os.path.join(current_app.config["THUMBNAIL_FOLDER"], f"{base}.webp")
-
-
-def get_immich_settings() -> Tuple[str, str, str, int]:
+def get_immich_settings() -> tuple[str, str, str, int]:
     """Return `(server_url, api_key, download_quality, sync_interval_minutes)` with env fallback."""
     settings = AppSettings.get_singleton()
     url = (settings.immich_url or current_app.config.get("IMMICH_URL") or "").strip()
@@ -57,7 +54,7 @@ def get_immich_settings() -> Tuple[str, str, str, int]:
 
 
 def get_immich_client(
-    server_url: Optional[str] = None, api_key: Optional[str] = None
+    server_url: str | None = None, api_key: str | None = None
 ) -> ImmichClient:
     """Create an ImmichClient using explicit overrides or saved AppSettings / env defaults."""
     saved_url, saved_key, _, _ = get_immich_settings()
@@ -72,7 +69,10 @@ def get_immich_client(
 
 def _delete_content_if_unused(content_id: int) -> None:
     """Delete a ContentItem and its local files if no remaining ImmichAsset references it."""
-    if ImmichAsset.query.filter_by(content_id=content_id).first() is not None:
+    still_referenced = db.session.scalars(
+        db.select(ImmichAsset).filter_by(content_id=content_id)
+    ).first()
+    if still_referenced is not None:
         return
 
     item = db.session.get(ContentItem, content_id)
@@ -80,7 +80,7 @@ def _delete_content_if_unused(content_id: int) -> None:
         return
 
     media_path = safe_file_path(current_app.config["MEDIA_FOLDER"], item.filename)
-    thumb_path = _thumb_path_for(item.filename)
+    thumb_path = thumb_path_for(current_app.config["THUMBNAIL_FOLDER"], item.filename)
     for path in (media_path, thumb_path):
         if path and os.path.exists(path):
             try:
@@ -94,8 +94,8 @@ def _delete_content_if_unused(content_id: int) -> None:
 def sync_immich_album(
     album: ImmichAlbum,
     *,
-    client: Optional[ImmichClient] = None,
-) -> Dict[str, Any]:
+    client: ImmichClient | None = None,
+) -> dict[str, Any]:
     """Sync all image assets from a subscribed Immich album into local ContentItem records."""
     _, _, quality, _ = get_immich_settings()
     immich = client or get_immich_client()
@@ -111,24 +111,25 @@ def sync_immich_album(
     album_name = album_data.get("album_name") or album.name or "Untitled Album"
     album.name = album_name
     album.tag_name = make_album_tag(album_name)
-    remote_assets: List[Dict[str, Any]] = album_data.get("assets") or []
+    remote_assets: list[dict[str, Any]] = album_data.get("assets") or []
 
     media_folder = current_app.config["MEDIA_FOLDER"]
+    thumb_folder = current_app.config["THUMBNAIL_FOLDER"]
     os.makedirs(media_folder, exist_ok=True)
     settings = AppSettings.get_singleton()
     auto_tag = bool(current_app.config.get("AUTO_TAG_ON_UPLOAD", True)) and bool(settings.ai_enabled)
 
     imported = 0
     skipped = 0
-    errors: List[str] = []
-    newly_created_ids: List[int] = []
+    errors: list[str] = []
+    newly_created_ids: list[int] = []
 
     for asset in remote_assets:
         asset_id = asset["id"]
         orig_name = asset.get("original_filename") or f"{asset_id}.jpg"
 
-        existing_link = ImmichAsset.query.filter_by(
-            immich_asset_id=asset_id, album_id=album.id
+        existing_link = db.session.scalars(
+            db.select(ImmichAsset).filter_by(immich_asset_id=asset_id, album_id=album.id)
         ).first()
         if existing_link and existing_link.content:
             existing_path = safe_file_path(media_folder, existing_link.content.filename)
@@ -138,8 +139,10 @@ def sync_immich_album(
                 continue
 
         # Reuse an already-imported ContentItem if this Immich asset belongs to another subscribed album
-        shared_link = ImmichAsset.query.filter_by(immich_asset_id=asset_id).first()
-        content_item: Optional[ContentItem] = None
+        shared_link = db.session.scalars(
+            db.select(ImmichAsset).filter_by(immich_asset_id=asset_id)
+        ).first()
+        content_item: ContentItem | None = None
         if shared_link and shared_link.content:
             shared_path = safe_file_path(media_folder, shared_link.content.filename)
             if shared_path and os.path.exists(shared_path):
@@ -156,7 +159,7 @@ def sync_immich_album(
             try:
                 raw_bytes, _ = immich.download_asset_bytes(asset_id, quality=quality)
                 width, height = save_image_bytes_as_jpeg(raw_bytes, dest_path)
-                create_thumbnail(dest_path, _thumb_path_for(filename))
+                create_thumbnail(dest_path, thumb_path_for(thumb_folder, filename))
             except ImmichClientError as exc:
                 logger.error("Failed downloading Immich asset %s: %s", asset_id, exc)
                 errors.append(f"{orig_name}: {exc}")
@@ -167,7 +170,9 @@ def sync_immich_album(
                 continue
 
             title = os.path.splitext(orig_name)[0].replace("_", " ").replace("-", " ").strip() or filename
-            existing_by_fname = ContentItem.query.filter_by(filename=filename).first()
+            existing_by_fname = db.session.scalars(
+                db.select(ContentItem).filter_by(filename=filename)
+            ).first()
             if existing_by_fname:
                 content_item = existing_by_fname
                 content_item.width = width
@@ -205,7 +210,10 @@ def sync_immich_album(
     removed = 0
     if album.remove_deleted:
         remote_ids = {a["id"] for a in remote_assets}
-        for link in ImmichAsset.query.filter_by(album_id=album.id).all():
+        album_links = db.session.scalars(
+            db.select(ImmichAsset).filter_by(album_id=album.id)
+        ).all()
+        for link in album_links:
             if link.immich_asset_id not in remote_ids:
                 cid = link.content_id
                 db.session.delete(link)
@@ -214,8 +222,13 @@ def sync_immich_album(
                 removed += 1
 
     db.session.flush()
-    album.asset_count = ImmichAsset.query.filter_by(album_id=album.id).count()
-    album.last_synced_at = datetime.now(timezone.utc)
+    album.asset_count = (
+        db.session.scalar(
+            db.select(func.count()).select_from(ImmichAsset).filter_by(album_id=album.id)
+        )
+        or 0
+    )
+    album.last_synced_at = utcnow()
     album.last_sync_status = "success" if not errors else "warning"
     album.last_sync_message = (
         f"Synced {imported} new, {skipped} existing"
@@ -242,11 +255,13 @@ def subscribe_and_sync_album(
     *,
     remove_deleted: bool = False,
     sync_now: bool = True,
-    client: Optional[ImmichClient] = None,
-) -> Dict[str, Any]:
+    client: ImmichClient | None = None,
+) -> dict[str, Any]:
     """Subscribe to an Immich album (creating or re-enabling it) and optionally sync immediately."""
     immich = client or get_immich_client()
-    album = ImmichAlbum.query.filter_by(immich_album_id=immich_album_id).first()
+    album = db.session.scalars(
+        db.select(ImmichAlbum).filter_by(immich_album_id=immich_album_id)
+    ).first()
 
     if not album:
         meta = immich.get_album(immich_album_id)
@@ -279,7 +294,8 @@ def subscribe_and_sync_album(
 
 def unsubscribe_album(album: ImmichAlbum, *, delete_photos: bool = False) -> None:
     """Unsubscribe from an Immich album, optionally removing photos exclusive to it."""
-    content_ids = [link.content_id for link in ImmichAsset.query.filter_by(album_id=album.id).all()]
+    links = db.session.scalars(db.select(ImmichAsset).filter_by(album_id=album.id)).all()
+    content_ids = [link.content_id for link in links]
     db.session.delete(album)
     db.session.flush()
     if delete_photos:
@@ -296,11 +312,11 @@ def sync_due_immich_albums(app) -> int:
         if not url or not api_key or interval <= 0:
             return 0
 
-        albums = ImmichAlbum.query.filter_by(enabled=True).all()
+        albums = db.session.scalars(db.select(ImmichAlbum).filter_by(enabled=True)).all()
         if not albums:
             return 0
 
-        now = datetime.now(timezone.utc)
+        now = utcnow()
         cutoff = now - timedelta(minutes=interval)
         client = ImmichClient(server_url=url, api_key=api_key)
 

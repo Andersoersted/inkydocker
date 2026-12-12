@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import datetime, timezone
 from io import BytesIO
 
 from flask import Blueprint, current_app, jsonify, request, send_file, send_from_directory
 from PIL import Image
+from sqlalchemy import func
 from werkzeug.utils import secure_filename
 
 from backend.extensions import db
@@ -27,15 +27,15 @@ from backend.services.image_processing import (
     auto_orient_image,
     create_thumbnail,
 )
-from backend.services.path_helpers import safe_file_path
+from backend.services.path_helpers import safe_file_path, thumb_path_for
 from backend.services.providers import WIDGET_TYPES, capture_webpage_screenshot, render_widget
+from backend.services.time_helpers import utcnow
 
 content_bp = Blueprint("api_content", __name__)
 
 
 def _thumb_path_for(filename: str) -> str:
-    base = os.path.splitext(filename)[0]
-    return os.path.join(current_app.config["THUMBNAIL_FOLDER"], f"{base}.webp")
+    return thumb_path_for(current_app.config["THUMBNAIL_FOLDER"], filename)
 
 
 @content_bp.route("/api/v1/content", methods=["GET"])
@@ -50,26 +50,25 @@ def list_content():
     except ValueError:
         return jsonify({"error": "Invalid pagination parameters"}), 400
 
-    query = ContentItem.query
+    stmt = db.select(ContentItem)
     if kind in ("photo", "webpage", "widget"):
-        query = query.filter_by(kind=kind)
+        stmt = stmt.filter_by(kind=kind)
     if favorite_only:
-        query = query.filter_by(favorite=True)
+        stmt = stmt.filter_by(favorite=True)
     if q:
         pattern = f"%{q}%"
-        query = query.filter(
+        stmt = stmt.where(
             (ContentItem.title.ilike(pattern))
             | (ContentItem.tags.ilike(pattern))
             | (ContentItem.description.ilike(pattern))
         )
 
-    total = query.count()
-    items = (
-        query.order_by(ContentItem.created_at.desc(), ContentItem.id.desc())
+    total = db.session.scalar(db.select(func.count()).select_from(stmt.subquery())) or 0
+    items = db.session.scalars(
+        stmt.order_by(ContentItem.created_at.desc(), ContentItem.id.desc())
         .offset((page - 1) * per_page)
         .limit(per_page)
-        .all()
-    )
+    ).all()
     return (
         jsonify(
             {
@@ -252,7 +251,7 @@ def update_content(content_id: int):
     if "widget_config" in data and item.kind == "widget":
         item.widget_config = data["widget_config"] or {}
 
-    item.updated_at = datetime.now(timezone.utc)
+    item.updated_at = utcnow()
     db.session.commit()
     return jsonify({"item": item.to_dict()}), 200
 
@@ -334,7 +333,9 @@ def content_crop(content_id: int):
     if fit_mode not in ("cover", "contain"):
         return jsonify({"error": "fit_mode must be 'cover' or 'contain'"}), 400
 
-    crop = CropConfig.query.filter_by(content_id=content_id, device_id=device_id).first()
+    crop = db.session.scalars(
+        db.select(CropConfig).filter_by(content_id=content_id, device_id=device_id)
+    ).first()
     if not crop:
         crop = CropConfig(content_id=content_id, device_id=device_id)
         db.session.add(crop)
@@ -345,7 +346,7 @@ def content_crop(content_id: int):
     crop.height = float(data.get("height", 0))
     crop.fit_mode = fit_mode
     crop.background_color = str(data.get("background_color") or "#ffffff")
-    crop.updated_at = datetime.now(timezone.utc)
+    crop.updated_at = utcnow()
     db.session.commit()
     return jsonify({"crop": crop.to_dict()}), 200
 
@@ -356,7 +357,11 @@ def preview_content(content_id: int):
     if not item:
         return jsonify({"error": "Content not found"}), 404
     device_id = request.args.get("device_id", type=int)
-    device = db.session.get(Device, device_id) if device_id else Device.query.first()
+    device = (
+        db.session.get(Device, device_id)
+        if device_id
+        else db.session.scalars(db.select(Device)).first()
+    )
     if not device:
         device = Device(friendly_name="Default", address="localhost", resolution="800x480", orientation="landscape")
 

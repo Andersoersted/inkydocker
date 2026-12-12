@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import textwrap
 import xml.etree.ElementTree as ET
-from typing import Dict, List, Optional, Tuple
 
 import httpx
 from PIL import Image, ImageDraw, ImageFont
@@ -108,7 +107,7 @@ def _fetch_open_meteo(location: str) -> dict:
         return data
 
 
-def render_weather_widget(config: dict, size: Tuple[int, int] = (800, 480)) -> Image.Image:
+def render_weather_widget(config: dict, size: tuple[int, int] = (800, 480)) -> Image.Image:
     width, height = size
     location = (config.get("location") or "Copenhagen").strip()
     units = (config.get("units") or "metric").lower()
@@ -142,7 +141,7 @@ def render_weather_widget(config: dict, size: Tuple[int, int] = (800, 480)) -> I
             unit_sym = "°C"
             wind_str = f"{wind:.0f} km/h"
 
-        forecast_days: List[Tuple[str, str, float, float]] = []
+        forecast_days: list[tuple[str, str, float, float]] = []
         dates = daily.get("time", [])[1:5]
         maxs = daily.get("temperature_2m_max", [])[1:5]
         mins = daily.get("temperature_2m_min", [])[1:5]
@@ -215,7 +214,7 @@ def render_weather_widget(config: dict, size: Tuple[int, int] = (800, 480)) -> I
     return img
 
 
-def render_note_widget(config: dict, size: Tuple[int, int] = (800, 480)) -> Image.Image:
+def render_note_widget(config: dict, size: tuple[int, int] = (800, 480)) -> Image.Image:
     width, height = size
     headline = (config.get("headline") or "Daily Note").strip()
     body = (config.get("body") or "Simplicity is the ultimate sophistication.").strip()
@@ -257,7 +256,7 @@ def render_note_widget(config: dict, size: Tuple[int, int] = (800, 480)) -> Imag
     return img
 
 
-def render_rss_widget(config: dict, size: Tuple[int, int] = (800, 480)) -> Image.Image:
+def render_rss_widget(config: dict, size: tuple[int, int] = (800, 480)) -> Image.Image:
     width, height = size
     feed_url = (config.get("feed_url") or "").strip()
     title = (config.get("title") or "Headlines").strip()
@@ -272,8 +271,8 @@ def render_rss_widget(config: dict, size: Tuple[int, int] = (800, 480)) -> Image
     img = Image.new("RGB", (width, height), bg)
     draw = ImageDraw.Draw(img)
 
-    headlines: List[str] = []
-    error_msg: Optional[str] = None
+    headlines: list[str] = []
+    error_msg: str | None = None
     if feed_url:
         try:
             with httpx.Client(timeout=10.0, follow_redirects=True) as client:
@@ -326,7 +325,7 @@ def render_widget(
     widget_type: str,
     config: dict,
     filepath: str,
-    size: Tuple[int, int] = (800, 480),
+    size: tuple[int, int] = (800, 480),
 ) -> str:
     """Render a smart widget to a JPEG file at filepath."""
     wt = (widget_type or "").strip().lower()

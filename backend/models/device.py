@@ -3,54 +3,60 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
-from typing import List
+from datetime import datetime
+from typing import TYPE_CHECKING, Optional
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from backend.extensions import db
+from backend.services.time_helpers import utcnow
 
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+if TYPE_CHECKING:
+    from backend.models.content import ContentItem
 
 
 class Device(db.Model):
     __tablename__ = "devices"
 
-    id = db.Column(db.Integer, primary_key=True)
-    friendly_name = db.Column(db.String(128), nullable=False)
-    address = db.Column(db.String(256), nullable=False)
-    color = db.Column(db.String(16), nullable=False, default="#3b82f6")
-    orientation = db.Column(db.String(16), nullable=False, default="landscape")
-    display_name = db.Column(db.String(128), default="Unknown")
-    resolution = db.Column(db.String(32), nullable=False, default="800x480")
-    online = db.Column(db.Boolean, default=False, nullable=False)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    friendly_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    address: Mapped[str] = mapped_column(String(256), nullable=False)
+    color: Mapped[str] = mapped_column(String(16), nullable=False, default="#3b82f6")
+    orientation: Mapped[str] = mapped_column(String(16), nullable=False, default="landscape")
+    display_name: Mapped[Optional[str]] = mapped_column(String(128), default="Unknown")
+    resolution: Mapped[str] = mapped_column(String(32), nullable=False, default="800x480")
+    online: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
-    # Modern inky-node metadata & authentication
-    node_id = db.Column(db.String(128), nullable=True, index=True)
-    hostname = db.Column(db.String(128), nullable=True)
-    node_version = db.Column(db.String(64), nullable=True)
-    api_token = db.Column(db.String(256), nullable=True)
-    capabilities_json = db.Column(db.Text, nullable=True)
-    last_seen_at = db.Column(db.DateTime, nullable=True)
+    # inky-node metadata & authentication
+    node_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
+    hostname: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    node_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    api_token: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    capabilities_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    last_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
     # Scheduled OS / inky-node maintenance controlled by InkyDocker
-    auto_update_enabled = db.Column(db.Boolean, default=False, nullable=False)
-    auto_update_kind = db.Column(db.String(32), default="both", nullable=False)  # app | os | both
-    auto_update_day = db.Column(db.String(16), default="sun", nullable=False)  # daily | mon..sun
-    auto_update_time = db.Column(db.String(8), default="03:00", nullable=False)  # HH:MM local TZ
-    last_update_at = db.Column(db.DateTime, nullable=True)
-    last_update_status = db.Column(db.String(32), nullable=True)
-    last_update_message = db.Column(db.Text, nullable=True)
+    auto_update_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    auto_update_kind: Mapped[str] = mapped_column(String(32), default="both", nullable=False)
+    auto_update_day: Mapped[str] = mapped_column(String(16), default="sun", nullable=False)
+    auto_update_time: Mapped[str] = mapped_column(String(8), default="03:00", nullable=False)
+    last_update_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_update_status: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    last_update_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
-    last_sent_content_id = db.Column(
-        db.Integer, db.ForeignKey("content_items.id", ondelete="SET NULL"), nullable=True
+    last_sent_content_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("content_items.id", ondelete="SET NULL"), nullable=True
     )
-    last_sent_at = db.Column(db.DateTime, nullable=True)
-    created_at = db.Column(db.DateTime, default=utcnow, nullable=False)
+    last_sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
-    last_sent_content = db.relationship("ContentItem", foreign_keys=[last_sent_content_id])
+    last_sent_content: Mapped[Optional[ContentItem]] = relationship(
+        "ContentItem", foreign_keys=[last_sent_content_id]
+    )
 
     @property
-    def capabilities(self) -> List[str]:
+    def capabilities(self) -> list[str]:
         if not self.capabilities_json:
             return []
         try:
@@ -60,7 +66,7 @@ class Device(db.Model):
             return []
 
     @capabilities.setter
-    def capabilities(self, value: List[str] | None) -> None:
+    def capabilities(self, value: list[str] | None) -> None:
         if not value:
             self.capabilities_json = None
         else:

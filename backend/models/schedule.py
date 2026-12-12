@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
+from typing import TYPE_CHECKING, Optional
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from backend.extensions import db
+from backend.services.time_helpers import utcnow
 
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+if TYPE_CHECKING:
+    from backend.models.content import ContentItem
+    from backend.models.device import Device
 
 
 class ScheduleRule(db.Model):
@@ -21,35 +27,33 @@ class ScheduleRule(db.Model):
 
     __tablename__ = "schedule_rules"
 
-    id = db.Column(db.Integer, primary_key=True)
-    name = db.Column(db.String(128), nullable=False)
-    device_id = db.Column(
-        db.Integer, db.ForeignKey("devices.id", ondelete="CASCADE"), nullable=False
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    device_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("devices.id", ondelete="CASCADE"), nullable=False
     )
-    content_id = db.Column(
-        db.Integer, db.ForeignKey("content_items.id", ondelete="CASCADE"), nullable=True
+    content_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("content_items.id", ondelete="CASCADE"), nullable=True
     )
 
-    rule_type = db.Column(
-        db.String(24), nullable=False, default="once"
-    )  # once | daily | weekly | monthly | interval | playlist
-    next_run_at = db.Column(db.String(64), nullable=False)  # ISO-8601 local timestamp
-    interval_minutes = db.Column(db.Integer, nullable=True)
+    rule_type: Mapped[str] = mapped_column(String(24), nullable=False, default="once")
+    next_run_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    interval_minutes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     # Playlist filters (used when rule_type == 'playlist')
-    playlist_tag = db.Column(db.String(128), nullable=True)
-    playlist_favorites_only = db.Column(db.Boolean, default=False, nullable=False)
-    last_playlist_content_id = db.Column(db.Integer, nullable=True)
+    playlist_tag: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    playlist_favorites_only: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    last_playlist_content_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
-    refresh_before_send = db.Column(db.Boolean, default=True, nullable=False)
-    enabled = db.Column(db.Boolean, default=True, nullable=False)
-    last_run_at = db.Column(db.String(64), nullable=True)
-    last_status = db.Column(db.String(32), nullable=True)
-    last_message = db.Column(db.String(512), nullable=True)
-    created_at = db.Column(db.DateTime, default=utcnow, nullable=False)
+    refresh_before_send: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    last_run_at: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    last_status: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    last_message: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
-    device = db.relationship("Device", foreign_keys=[device_id])
-    content = db.relationship("ContentItem", foreign_keys=[content_id])
+    device: Mapped[Device] = relationship("Device", foreign_keys=[device_id])
+    content: Mapped[Optional[ContentItem]] = relationship("ContentItem", foreign_keys=[content_id])
 
     def to_dict(self) -> dict:
         return {

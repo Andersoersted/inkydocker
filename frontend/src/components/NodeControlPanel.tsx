@@ -513,7 +513,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
                 ) : (
                   <div className="rounded-xl border border-dashed border-stone-200 bg-stone-50 px-4 py-6 text-center text-xs text-stone-500">
                     {isOnline
-                      ? 'This node does not expose /api/v1/metrics yet (legacy rpiinky). Upgrade to modernized inky-node for live telemetry.'
+                      ? 'This node does not expose /api/v1/metrics. Update inky-node for live telemetry.'
                       : 'Connect the node to view live CPU, memory, disk, and temperature metrics.'}
                   </div>
                 )}

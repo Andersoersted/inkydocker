@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 from io import BytesIO
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import httpx
 from PIL import Image
@@ -17,7 +17,7 @@ from backend.services.image_processing import auto_orient_image
 class ImmichClientError(RuntimeError):
     """Raised when communication with the Immich server fails."""
 
-    def __init__(self, message: str, status_code: Optional[int] = None) -> None:
+    def __init__(self, message: str, status_code: int | None = None) -> None:
         super().__init__(message)
         self.status_code = status_code
 
@@ -34,7 +34,7 @@ def normalize_immich_api_url(server_url: str) -> str:
     return f"{url}/api"
 
 
-def build_local_filename(asset_id: str, original_filename: Optional[str]) -> str:
+def build_local_filename(asset_id: str, original_filename: str | None) -> str:
     """Create a deterministic, collision-free local JPEG filename for an Immich asset."""
     clean_id = "".join(ch for ch in (asset_id or "") if ch.isalnum())[:12] or "asset"
     raw_name = secure_filename(original_filename or "photo")
@@ -43,7 +43,7 @@ def build_local_filename(asset_id: str, original_filename: Optional[str]) -> str
     return f"immich_{clean_id}_{stem}.jpg"
 
 
-def save_image_bytes_as_jpeg(content: bytes, dest_path: str) -> Tuple[int, int]:
+def save_image_bytes_as_jpeg(content: bytes, dest_path: str) -> tuple[int, int]:
     """Decode image bytes, auto-orient, convert to RGB JPEG atomically, and return (w, h)."""
     if not content:
         raise ImmichClientError("Downloaded empty image payload from Immich")
@@ -89,7 +89,7 @@ class ImmichClient:
             raise ImmichClientError("Immich API key is required")
         self.timeout = timeout
 
-    def _headers(self, accept: str = "application/json") -> Dict[str, str]:
+    def _headers(self, accept: str = "application/json") -> dict[str, str]:
         return {
             "x-api-key": self.api_key,
             "Accept": accept,
@@ -126,9 +126,9 @@ class ImmichClient:
         method: str,
         path: str,
         *,
-        params: Optional[Dict[str, Any]] = None,
+        params: dict[str, Any] | None = None,
         accept: str = "application/json",
-        timeout: Optional[float] = None,
+        timeout: float | None = None,
     ) -> httpx.Response:
         url = f"{self.api_url}{path}"
         try:
@@ -142,7 +142,7 @@ class ImmichClient:
         except httpx.RequestError as exc:
             raise ImmichClientError(f"Could not reach Immich at {self.api_url}: {exc}") from exc
 
-    def ping(self) -> Dict[str, Any]:
+    def ping(self) -> dict[str, Any]:
         """Verify that the Immich server is reachable."""
         resp = self._request("GET", "/server/ping", timeout=10.0)
         self._handle_response_error(resp, "pinging server")
@@ -151,7 +151,7 @@ class ImmichClient:
         except ValueError:
             return {"res": resp.text.strip()}
 
-    def test_connection(self) -> Dict[str, Any]:
+    def test_connection(self) -> dict[str, Any]:
         """Verify server reachability and API key permissions."""
         ping_data = self.ping()
         albums = self.list_albums()
@@ -161,7 +161,7 @@ class ImmichClient:
             "album_count": len(albums),
         }
 
-    def list_albums(self) -> List[Dict[str, Any]]:
+    def list_albums(self) -> list[dict[str, Any]]:
         """List accessible Immich albums (owned and shared, deduplicated by id)."""
         resp = self._request("GET", "/albums")
         self._handle_response_error(resp, "listing albums")
@@ -173,7 +173,7 @@ class ImmichClient:
         if not isinstance(raw_albums, list):
             raise ImmichClientError("Unexpected response format from Immich /albums")
 
-        seen: Dict[str, Dict[str, Any]] = {}
+        seen: dict[str, dict[str, Any]] = {}
         for item in raw_albums:
             if isinstance(item, dict) and item.get("id"):
                 seen[item["id"]] = item
@@ -205,7 +205,7 @@ class ImmichClient:
         normalized.sort(key=lambda x: (x["album_name"].lower(), x["id"]))
         return normalized
 
-    def get_album(self, album_id: str) -> Dict[str, Any]:
+    def get_album(self, album_id: str) -> dict[str, Any]:
         """Fetch an Immich album and return its metadata + image-only assets."""
         resp = self._request("GET", f"/albums/{album_id}")
         self._handle_response_error(resp, f"fetching album {album_id}")
@@ -245,7 +245,7 @@ class ImmichClient:
 
     def get_asset_thumbnail(
         self, asset_id: str, size: str = "thumbnail"
-    ) -> Tuple[bytes, str]:
+    ) -> tuple[bytes, str]:
         """Fetch an asset thumbnail or preview image bytes and content-type."""
         resp = self._request(
             "GET",
@@ -260,7 +260,7 @@ class ImmichClient:
 
     def download_asset_bytes(
         self, asset_id: str, quality: str = "preview"
-    ) -> Tuple[bytes, str]:
+    ) -> tuple[bytes, str]:
         """Download an asset as either Immich preview (default) or original binary."""
         if (quality or "preview").lower() == "original":
             resp = self._request(

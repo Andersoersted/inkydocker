@@ -5,7 +5,7 @@ services:
       args:
         - USE_GPU=${USE_GPU:-false}
         - INSTALL_AI=${INSTALL_AI:-true}
-        - PYTHON_VERSION=${PYTHON_VERSION:-3.12}
+        - PYTHON_VERSION=${PYTHON_VERSION:-3.14}
     image: ${DOCKER_USERNAME:-yourusername}/inkydocker:${IMAGE_TAG:-latest}${USE_GPU:+-gpu}
     ports:
       - "${PORT:-5001}:5001"

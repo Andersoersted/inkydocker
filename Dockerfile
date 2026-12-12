@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
-ARG PYTHON_VERSION=3.12
-ARG NODE_VERSION=22
+ARG PYTHON_VERSION=3.14
+ARG NODE_VERSION=26
 ARG USE_GPU=false
 ARG INSTALL_AI=true
 
@@ -9,8 +9,8 @@ ARG INSTALL_AI=true
 FROM node:${NODE_VERSION}-slim AS frontend-builder
 
 WORKDIR /frontend
-COPY frontend/package.json ./
-RUN npm install
+COPY frontend/package*.json ./
+RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
 COPY frontend/ ./
 RUN npm run build
 
@@ -64,7 +64,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-dejavu-core \
     libgomp1 \
     libjpeg62-turbo \
-    libpng16-16 \
+    libpng16-16t64 \
     libfreetype6 \
     libheif1 \
     && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone \

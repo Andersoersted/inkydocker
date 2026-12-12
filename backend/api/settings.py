@@ -105,6 +105,8 @@ def retag_all_photos():
         return jsonify({"error": "The tagging worker is unavailable."}), 503
     if status["model_state"] == "error":
         return jsonify({"error": "Retry the model download in Settings first."}), 409
-    photos = db.session.query(ContentItem.id).filter_by(kind="photo")
-    queued = sum(tagging_queue.enqueue(photo.id) for photo in photos)
+    photo_ids = db.session.scalars(
+        db.select(ContentItem.id).filter_by(kind="photo")
+    ).all()
+    queued = sum(tagging_queue.enqueue(photo_id) for photo_id in photo_ids)
     return jsonify({"queued": queued, "ai_status": tagging_queue.status()}), 200

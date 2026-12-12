@@ -2,7 +2,7 @@
 
 This document defines the communication contract between **InkyDocker** (the hub) and **inky-node** (the Raspberry Pi e-ink display agent).
 
-InkyDocker supports **modernized `inky-node` v1** natively and automatically falls back to **legacy `rpiinky`** endpoints (`/display_info`, `/send_image`, `/set_orientation`, `/static/images/current_image.png`, `/update`, `/system_update`) when talking to older nodes.
+InkyDocker communicates exclusively with **`inky-node` v1** (`/api/v1/*`) endpoints.
 
 ---
 
@@ -98,7 +98,6 @@ X-Inky-Token: <api_token>
 ## 3. Node HTTP API Endpoints (v1)
 
 ### `GET /api/v1/info`
-*(Legacy fallback: `GET /display_info`)*
 
 Returns display hardware and node metadata:
 
@@ -133,12 +132,10 @@ Returns live system telemetry for the Node Control Panel:
 ```
 
 ### `GET /api/v1/preview`
-*(Legacy fallback: `GET /static/images/current_image.png`)*
 
 Returns the raw PNG or JPEG bytes of the image currently displayed on the e-ink screen (`Content-Type: image/png` or `image/jpeg`).
 
 ### `POST /api/v1/display/image`
-*(Legacy fallback: `POST /send_image`)*
 
 Multipart form upload with `file` (JPEG/PNG image already cropped & rotated by InkyDocker) and optional metadata fields `source`, `title`.
 
@@ -148,7 +145,6 @@ Returns `200 OK`:
 ```
 
 ### `POST /api/v1/display/orientation`
-*(Legacy fallback: `POST /set_orientation` with form `orientation=horizontal|vertical`)*
 
 Request JSON:
 ```json
@@ -166,12 +162,10 @@ Renders the node's startup/info/test card (hostname, IP, resolution, version) on
 Reboots the Raspberry Pi (ideally asynchronously after returning `200 OK` / `202 Accepted` so the HTTP response finishes cleanly).
 
 ### `POST /api/v1/admin/update`
-*(Legacy fallback: `POST /update`)*
 
 Pulls the latest `inky-node` update and restarts the service.
 
 ### `POST /api/v1/admin/system-update`
-*(Legacy fallback: `POST /system_update`)*
 
 Runs OS package updates and reboots if needed.
 

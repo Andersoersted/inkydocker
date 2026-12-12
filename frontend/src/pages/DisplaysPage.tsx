@@ -676,8 +676,8 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
         <div className="rounded-2xl border border-stone-200 bg-white p-6 h-fit">
           <h2 className="mb-1 text-base font-semibold text-stone-900">Connect by Address</h2>
           <p className="mb-4 text-xs text-stone-500">
-            Enter an <code className="rounded bg-stone-100 px-1">inky-node</code> or legacy{' '}
-            <code className="rounded bg-stone-100 px-1">rpiinky</code> IP/hostname and click Detect.
+            Enter an <code className="rounded bg-stone-100 px-1">inky-node</code> IP/hostname and
+            click Detect.
           </p>
 
           {msg && (

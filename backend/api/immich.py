@@ -51,7 +51,9 @@ def list_immich_albums():
     except ImmichClientError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    subs_by_remote_id = {s.immich_album_id: s for s in ImmichAlbum.query.all()}
+    subs_by_remote_id = {
+        s.immich_album_id: s for s in db.session.scalars(db.select(ImmichAlbum)).all()
+    }
     merged = []
     for album in remote_albums:
         sub = subs_by_remote_id.get(album["id"])
@@ -68,7 +70,7 @@ def list_immich_albums():
 
 @immich_bp.route("/subscriptions", methods=["GET"])
 def list_subscriptions():
-    subs = ImmichAlbum.query.order_by(ImmichAlbum.name.asc()).all()
+    subs = db.session.scalars(db.select(ImmichAlbum).order_by(ImmichAlbum.name.asc())).all()
     return jsonify({"subscriptions": [s.to_dict() for s in subs]}), 200
 
 
@@ -123,7 +125,7 @@ def sync_subscription(sub_id: int):
 
 @immich_bp.route("/sync-all", methods=["POST"])
 def sync_all_subscriptions():
-    subs = ImmichAlbum.query.filter_by(enabled=True).all()
+    subs = db.session.scalars(db.select(ImmichAlbum).filter_by(enabled=True)).all()
     if not subs:
         return jsonify({"synced": 0, "imported": 0, "skipped": 0, "removed": 0, "errors": []}), 200
 

@@ -16,7 +16,9 @@ VALID_RULE_TYPES = {"once", "daily", "weekly", "monthly", "interval", "playlist"
 
 @schedules_bp.route("", methods=["GET"])
 def list_schedules():
-    rules = ScheduleRule.query.order_by(ScheduleRule.next_run_at.asc()).all()
+    rules = db.session.scalars(
+        db.select(ScheduleRule).order_by(ScheduleRule.next_run_at.asc())
+    ).all()
     return jsonify({"schedules": [r.to_dict() for r in rules]}), 200
 
 

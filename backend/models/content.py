@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime
+from typing import List, Optional
+
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from backend.extensions import db
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+from backend.services.time_helpers import utcnow
 
 
 class ContentItem(db.Model):
@@ -16,32 +18,34 @@ class ContentItem(db.Model):
 
     __tablename__ = "content_items"
 
-    id = db.Column(db.Integer, primary_key=True)
-    kind = db.Column(db.String(32), nullable=False, default="photo")  # photo | webpage | widget
-    title = db.Column(db.String(256), nullable=False)
-    filename = db.Column(db.String(256), unique=True, nullable=False)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False, default="photo")
+    title: Mapped[str] = mapped_column(String(256), nullable=False)
+    filename: Mapped[str] = mapped_column(String(256), unique=True, nullable=False)
 
     # Webpage fields
-    source_url = db.Column(db.String(1024), nullable=True)
+    source_url: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
 
     # Smart widget fields
-    widget_type = db.Column(db.String(64), nullable=True)  # weather | note | rss
-    widget_config_json = db.Column(db.Text, nullable=True)
+    widget_type: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    widget_config_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # Metadata & AI tags
-    tags = db.Column(db.String(512), nullable=True, default="")
-    ai_tags = db.Column(db.Text, nullable=True)  # Last AI additions, excluding manual tags
-    description = db.Column(db.Text, nullable=True, default="")
-    favorite = db.Column(db.Boolean, default=False, nullable=False)
-    width = db.Column(db.Integer, nullable=True)
-    height = db.Column(db.Integer, nullable=True)
-    file_size = db.Column(db.Integer, nullable=True)
+    tags: Mapped[Optional[str]] = mapped_column(String(512), nullable=True, default="")
+    ai_tags: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True, default="")
+    favorite: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    width: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    height: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    file_size: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
-    created_at = db.Column(db.DateTime, default=utcnow, nullable=False)
-    updated_at = db.Column(db.DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )
 
-    crops = db.relationship(
-        "CropConfig", backref="content", cascade="all, delete-orphan", lazy="dynamic"
+    crops: Mapped[List[CropConfig]] = relationship(
+        "CropConfig", back_populates="content", cascade="all, delete-orphan"
     )
 
     @property
@@ -91,23 +95,27 @@ class CropConfig(db.Model):
 
     __tablename__ = "crop_configs"
     __table_args__ = (
-        db.UniqueConstraint("content_id", "device_id", name="uq_crop_content_device"),
+        UniqueConstraint("content_id", "device_id", name="uq_crop_content_device"),
     )
 
-    id = db.Column(db.Integer, primary_key=True)
-    content_id = db.Column(
-        db.Integer, db.ForeignKey("content_items.id", ondelete="CASCADE"), nullable=False
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    content_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("content_items.id", ondelete="CASCADE"), nullable=False
     )
-    device_id = db.Column(
-        db.Integer, db.ForeignKey("devices.id", ondelete="CASCADE"), nullable=True
+    device_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("devices.id", ondelete="CASCADE"), nullable=True
     )
-    x = db.Column(db.Float, nullable=False, default=0.0)
-    y = db.Column(db.Float, nullable=False, default=0.0)
-    width = db.Column(db.Float, nullable=False, default=0.0)
-    height = db.Column(db.Float, nullable=False, default=0.0)
-    fit_mode = db.Column(db.String(16), nullable=False, default="cover")  # cover | contain
-    background_color = db.Column(db.String(16), nullable=False, default="#ffffff")
-    updated_at = db.Column(db.DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+    x: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    y: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    width: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    height: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    fit_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="cover")
+    background_color: Mapped[str] = mapped_column(String(16), nullable=False, default="#ffffff")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+    content: Mapped[ContentItem] = relationship("ContentItem", back_populates="crops")
 
     def to_dict(self) -> dict:
         return {
@@ -129,18 +137,20 @@ class SendHistory(db.Model):
 
     __tablename__ = "send_history"
 
-    id = db.Column(db.Integer, primary_key=True)
-    content_id = db.Column(
-        db.Integer, db.ForeignKey("content_items.id", ondelete="SET NULL"), nullable=True
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    content_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("content_items.id", ondelete="SET NULL"), nullable=True
     )
-    device_id = db.Column(
-        db.Integer, db.ForeignKey("devices.id", ondelete="CASCADE"), nullable=False
+    device_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("devices.id", ondelete="CASCADE"), nullable=False
     )
-    status = db.Column(db.String(16), nullable=False, default="success")  # success | error
-    message = db.Column(db.String(512), nullable=True)
-    sent_at = db.Column(db.DateTime, default=utcnow, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="success")
+    message: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    sent_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
-    content = db.relationship("ContentItem", foreign_keys=[content_id])
+    content: Mapped[Optional[ContentItem]] = relationship(
+        "ContentItem", foreign_keys=[content_id]
+    )
 
     def to_dict(self) -> dict:
         return {

@@ -231,35 +231,16 @@ def test_node_control_panel_proxy_endpoints(client, monkeypatch):
     assert all(h.get("Authorization") == "Bearer secret-token-123" for h in seen_headers)
 
 
-def test_legacy_rpiinky_fallback(client, monkeypatch):
-    """Ensure older rpiinky nodes (without /api/v1/*) still work smoothly."""
-    create = client.post(
-        "/api/v1/devices",
-        json={"friendly_name": "Legacy Pi", "address": "192.168.1.77"},
-    )
-    dev_id = create.get_json()["device"]["id"]
+def test_sqlite_pragmas_enabled(app):
+    """Ensure SQLite connections enforce foreign keys and WAL journaling."""
+    from sqlalchemy import text
+    from backend.extensions import db
 
-    def fake_get(url, *args, **kwargs):
-        if "/api/v1/" in url:
-            return MagicMock(status_code=404)
-        resp = MagicMock(status_code=200)
-        if url.endswith("/display_info"):
-            resp.json.return_value = {
-                "model": "InkyImpression",
-                "colour": "black",
-                "resolution": [600, 448],
-            }
-        return resp
-
-    monkeypatch.setattr("backend.services.device_client.httpx.get", fake_get)
-
-    st = client.get(f"/api/v1/devices/{dev_id}/status")
-    assert st.status_code == 200
-    data = st.get_json()
-    assert data["online"] is True
-    assert data["device"]["resolution"] == "600x448"
-    assert data["device"]["node_version"] == "legacy"
-    assert data["metrics"]["supported"] is False
+    with app.app_context():
+        fk = db.session.execute(text("PRAGMA foreign_keys")).scalar()
+        assert fk == 1
+        mode = db.session.execute(text("PRAGMA journal_mode")).scalar()
+        assert str(mode).lower() in ("wal", "memory")
 
 
 def test_setup_bundle_downloads(client):

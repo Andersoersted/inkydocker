@@ -8,10 +8,10 @@ import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from backend.services.device_client import DeviceCommunicationError, fetch_display_info
+from backend.services.time_helpers import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +24,7 @@ class NodeDiscoveryRegistry:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._nodes: Dict[str, Dict[str, Any]] = {}
+        self._nodes: dict[str, dict[str, Any]] = {}
 
     def _prune_locked(self) -> None:
         now = time.time()
@@ -36,7 +36,7 @@ class NodeDiscoveryRegistry:
         for key in expired:
             del self._nodes[key]
 
-    def record_node(self, node: Dict[str, Any]) -> Dict[str, Any]:
+    def record_node(self, node: dict[str, Any]) -> dict[str, Any]:
         """Store or refresh a discovered/announced node keyed by node_id or address."""
         address = str(node.get("address") or "").strip().rstrip("/")
         node_id = str(node.get("node_id") or "").strip() or None
@@ -44,7 +44,7 @@ class NodeDiscoveryRegistry:
         if not key:
             raise ValueError("Node must provide an address or node_id")
 
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_iso = utcnow().isoformat()
         record = {
             "key": key,
             "node_id": node_id,
@@ -77,7 +77,7 @@ class NodeDiscoveryRegistry:
             for k in to_remove:
                 del self._nodes[k]
 
-    def get_with_token(self, key_or_address: str) -> Optional[Dict[str, Any]]:
+    def get_with_token(self, key_or_address: str) -> dict[str, Any] | None:
         with self._lock:
             self._prune_locked()
             for k, v in self._nodes.items():
@@ -85,7 +85,7 @@ class NodeDiscoveryRegistry:
                     return dict(v)
         return None
 
-    def list_nodes(self) -> List[Dict[str, Any]]:
+    def list_nodes(self) -> list[dict[str, Any]]:
         with self._lock:
             self._prune_locked()
             return [self._public_view(v) for v in self._nodes.values()]
@@ -95,14 +95,14 @@ class NodeDiscoveryRegistry:
             self._nodes.clear()
 
     @staticmethod
-    def _public_view(record: Dict[str, Any]) -> Dict[str, Any]:
+    def _public_view(record: dict[str, Any]) -> dict[str, Any]:
         return {k: v for k, v in record.items() if k not in ("_seen_ts", "api_token")}
 
 
 discovery_registry = NodeDiscoveryRegistry()
 
 
-def scan_mdns(timeout: float = 2.0) -> List[Dict[str, Any]]:
+def scan_mdns(timeout: float = 2.0) -> list[dict[str, Any]]:
     """Browse local network for `_inkynode._tcp.local.` mDNS services."""
     try:
         from zeroconf import ServiceBrowser, ServiceListener, Zeroconf
@@ -110,7 +110,7 @@ def scan_mdns(timeout: float = 2.0) -> List[Dict[str, Any]]:
         logger.debug("zeroconf not installed; skipping mDNS scan.")
         return []
 
-    found: List[Dict[str, Any]] = []
+    found: list[dict[str, Any]] = []
 
     class _Listener(ServiceListener):
         def add_service(self, zc: Zeroconf, type_: str, name: str) -> None:
@@ -173,8 +173,8 @@ def scan_mdns(timeout: float = 2.0) -> List[Dict[str, Any]]:
     return found
 
 
-def scan_subnet(cidr: str, port: int = 5000, timeout: float = 0.8) -> List[Dict[str, Any]]:
-    """Probe a local CIDR subnet (up to /24) for inky-node / rpiinky HTTP endpoints."""
+def scan_subnet(cidr: str, port: int = 5000, timeout: float = 0.8) -> list[dict[str, Any]]:
+    """Probe a local CIDR subnet (up to /24) for inky-node HTTP endpoints."""
     try:
         network = ipaddress.ip_network(cidr.strip(), strict=False)
     except ValueError as exc:
@@ -184,9 +184,9 @@ def scan_subnet(cidr: str, port: int = 5000, timeout: float = 0.8) -> List[Dict[
         raise ValueError("Subnet scan is limited to /24 (256 addresses) or smaller for speed.")
 
     hosts = [str(ip) for ip in network.hosts()]
-    found: List[Dict[str, Any]] = []
+    found: list[dict[str, Any]] = []
 
-    def _probe(ip: str) -> Optional[Dict[str, Any]]:
+    def _probe(ip: str) -> dict[str, Any] | None:
         addr = f"{ip}:{port}" if port != 80 else ip
         try:
             info = fetch_display_info(addr, timeout=timeout)

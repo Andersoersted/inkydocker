@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from datetime import timezone
-from typing import Optional
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -22,15 +21,15 @@ from backend.services.time_helpers import compute_next_run, get_timezone, now_lo
 logger = logging.getLogger("inkydocker.scheduler")
 
 
-def _pick_next_playlist_item(rule: ScheduleRule) -> Optional[ContentItem]:
+def _pick_next_playlist_item(rule: ScheduleRule) -> ContentItem | None:
     """Select the next matching ContentItem for a photo-rotation playlist rule."""
-    query = ContentItem.query.filter_by(kind="photo")
+    stmt = db.select(ContentItem).filter_by(kind="photo")
     if rule.playlist_favorites_only:
-        query = query.filter_by(favorite=True)
+        stmt = stmt.filter_by(favorite=True)
     if rule.playlist_tag:
-        query = query.filter(ContentItem.tags.ilike(f"%{rule.playlist_tag.strip()}%"))
+        stmt = stmt.where(ContentItem.tags.ilike(f"%{rule.playlist_tag.strip()}%"))
 
-    items = query.order_by(ContentItem.id.asc()).all()
+    items = list(db.session.scalars(stmt.order_by(ContentItem.id.asc())).all())
     if not items:
         return None
     if not rule.last_playlist_content_id:
@@ -85,7 +84,6 @@ def execute_schedule_rule(rule: ScheduleRule) -> dict:
         if next_dt is None:
             rule.enabled = False
         else:
-            # Ensure next_dt is strictly in the future if a server was offline
             while next_dt <= now:
                 nxt = compute_next_run(next_dt, rule.rule_type, rule.interval_minutes)
                 if nxt is None or nxt <= next_dt:
@@ -108,7 +106,7 @@ def run_due_schedules(app) -> int:
     executed = 0
     with app.app_context():
         now = now_local()
-        rules = ScheduleRule.query.filter_by(enabled=True).all()
+        rules = db.session.scalars(db.select(ScheduleRule).filter_by(enabled=True)).all()
         for rule in rules:
             try:
                 due_dt = parse_iso_datetime(rule.next_run_at)
@@ -123,7 +121,7 @@ def run_due_schedules(app) -> int:
 WEEKDAY_CODES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
-def _parse_hhmm(value: Optional[str]) -> tuple[int, int]:
+def _parse_hhmm(value: str | None) -> tuple[int, int]:
     try:
         parts = (value or "03:00").strip().split(":")
         return max(0, min(23, int(parts[0]))), max(0, min(59, int(parts[1])))
@@ -138,7 +136,7 @@ def run_due_node_updates(app) -> int:
         now = now_local()
         tz = get_timezone()
         today_code = WEEKDAY_CODES[now.weekday()]
-        devices = Device.query.filter_by(auto_update_enabled=True).all()
+        devices = db.session.scalars(db.select(Device).filter_by(auto_update_enabled=True)).all()
 
         for device in devices:
             day_cfg = (device.auto_update_day or "sun").strip().lower()
@@ -149,7 +147,6 @@ def run_due_node_updates(app) -> int:
             if (now.hour, now.minute) < (sched_h, sched_m):
                 continue
 
-            # Skip if already ran today in local timezone
             if device.last_update_at:
                 last_dt = device.last_update_at
                 if last_dt.tzinfo is None:
@@ -158,8 +155,10 @@ def run_due_node_updates(app) -> int:
                     continue
 
             kind = (device.auto_update_kind or "both").strip().lower()
-            actions = ["update", "system_update"] if kind == "both" else (
-                ["system_update"] if kind == "os" else ["update"]
+            actions = (
+                ["update", "system_update"]
+                if kind == "both"
+                else (["system_update"] if kind == "os" else ["update"])
             )
             messages = []
             status = "success"
@@ -189,7 +188,7 @@ def poll_devices_online(app) -> int:
     """Update online status for all registered devices."""
     changes = 0
     with app.app_context():
-        devices = Device.query.all()
+        devices = db.session.scalars(db.select(Device)).all()
         for device in devices:
             online = check_device_online(
                 device.address, timeout=4.0, api_token=device.api_token
@@ -204,7 +203,7 @@ def poll_devices_online(app) -> int:
 
 class SchedulerManager:
     def __init__(self) -> None:
-        self.scheduler: Optional[BackgroundScheduler] = None
+        self.scheduler: BackgroundScheduler | None = None
 
     def init_app(self, app) -> None:
         if not app.config.get("START_SCHEDULER", True):
