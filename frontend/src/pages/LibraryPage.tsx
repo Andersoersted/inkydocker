@@ -37,12 +37,16 @@ export function LibraryPage({
 }: LibraryPageProps) {
   const [kindFilter, setKindFilter] = useState<'all' | 'photo' | 'webpage' | 'widget'>('all')
   const [favOnly, setFavOnly] = useState(false)
+  const [album, setAlbum] = useState('')
+  const albums = [...new Set(items.flatMap(item => item.tags.filter(tag => tag.startsWith('immich:'))))].sort()
+  const activeAlbum = albums.includes(album) ? album : ''
   const [search, setSearch] = useState('')
   const [sendingId, setSendingId] = useState<number | null>(null)
   const [toast, setToast] = useState<string | null>(null)
 
   const filtered = items.filter((item) => {
     if (kindFilter !== 'all' && item.kind !== kindFilter) return false
+    if (activeAlbum && !item.tags.includes(activeAlbum)) return false
     if (favOnly && !item.favorite) return false
     if (search.trim()) {
       const q = search.toLowerCase()
@@ -139,6 +143,17 @@ export function LibraryPage({
               {label}
             </button>
           ))}
+          {albums.length > 0 && (
+            <select
+              aria-label="Filter by Immich album"
+              value={activeAlbum}
+              onChange={(event) => setAlbum(event.target.value)}
+              className="max-w-48 rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-sm text-stone-700"
+            >
+              <option value="">All albums</option>
+              {albums.map(tag => <option key={tag} value={tag}>{tag.slice('immich:'.length)}</option>)}
+            </select>
+          )}
           <button
             type="button"
             onClick={() => setFavOnly((f) => !f)}

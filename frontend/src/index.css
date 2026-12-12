@@ -1,4 +1,7 @@
 @import "tailwindcss";
+@source "./*.tsx";
+@source "./components/*.tsx";
+@source "./pages/*.tsx";
 
 @layer base {
   body {
