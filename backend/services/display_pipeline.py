@@ -115,11 +115,14 @@ def send_content_to_device(
     image_bytes = image_to_jpeg_bytes(final_img, quality=95)
 
     try:
+        send_kwargs = {"extra_data": {"source": item.kind, "title": item.title}}
+        if device.api_token:
+            send_kwargs["api_token"] = device.api_token
         send_image_to_device(
             device.address,
             image_bytes,
             item.filename,
-            extra_data={"source": item.kind, "title": item.title},
+            **send_kwargs,
         )
     except DeviceCommunicationError as exc:
         history = SendHistory(
@@ -135,6 +138,7 @@ def send_content_to_device(
     now = datetime.now(timezone.utc)
     device.last_sent_content_id = item.id
     device.last_sent_at = now
+    device.last_seen_at = now
     device.online = True
 
     history = SendHistory(

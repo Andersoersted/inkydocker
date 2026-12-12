@@ -45,6 +45,8 @@ def update_settings():
         settings.ai_min_confidence = val
     if "default_location" in data and str(data["default_location"]).strip():
         settings.default_location = str(data["default_location"]).strip()
+    if "hub_url" in data:
+        settings.hub_url = str(data["hub_url"] or "").strip().rstrip("/")
 
     db.session.commit()
     return jsonify({"settings": settings.to_dict()}), 200

@@ -1,19 +1,450 @@
-"""REST API endpoints for managing e-ink display devices."""
+"""REST API endpoints for managing, discovering, and controlling e-ink display nodes."""
 
 from __future__ import annotations
 
-from flask import Blueprint, jsonify, request
+from datetime import datetime, timezone
+from io import BytesIO
+import re
+import shlex
+from typing import Any, Dict, Optional
+
+from flask import Blueprint, Response, jsonify, request
 
 from backend.extensions import db
-from backend.models import Device, SendHistory
+from backend.models import AppSettings, Device, SendHistory
+from backend.models.settings import generate_pairing_token
 from backend.services.device_client import (
     DeviceCommunicationError,
+    DeviceUnsupportedActionError,
     check_device_online,
     fetch_display_info,
+    fetch_node_logs,
+    fetch_node_metrics,
+    fetch_node_preview,
+    send_image_to_device,
     set_device_orientation_remote,
+    trigger_node_action,
 )
+from backend.services.image_processing import image_to_jpeg_bytes, prepare_image_for_device
+from backend.services.node_discovery import discovery_registry, scan_mdns, scan_subnet
 
 devices_bp = Blueprint("api_devices", __name__, url_prefix="/api/v1/devices")
+
+BADGE_PALETTE = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6"]
+
+
+def _pick_next_color() -> str:
+    count = Device.query.count()
+    return BADGE_PALETTE[count % len(BADGE_PALETTE)]
+
+
+def _apply_info_to_device(device: Device, info: Dict[str, Any]) -> None:
+    if info.get("display_name"):
+        device.display_name = str(info["display_name"])
+    if info.get("resolution"):
+        device.resolution = str(info["resolution"])
+    if info.get("node_id"):
+        device.node_id = str(info["node_id"])
+    if info.get("hostname"):
+        device.hostname = str(info["hostname"])
+    if info.get("node_version"):
+        device.node_version = str(info["node_version"])
+    if info.get("capabilities") is not None:
+        device.capabilities = list(info["capabilities"])
+    device.online = True
+    device.last_seen_at = datetime.now(timezone.utc)
+
+
+def _normalize_addr_for_match(addr: str) -> str:
+    return (addr or "").strip().lower().removeprefix("http://").removeprefix("https://").rstrip("/")
+
+
+def _find_existing_device(node_id: Optional[str], address: Optional[str]) -> Optional[Device]:
+    if node_id:
+        existing = Device.query.filter_by(node_id=node_id).first()
+        if existing:
+            return existing
+    norm_addr = _normalize_addr_for_match(address or "")
+    if norm_addr:
+        for dev in Device.query.all():
+            if _normalize_addr_for_match(dev.address) == norm_addr:
+                return dev
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Setup, Discovery & Pairing
+# ---------------------------------------------------------------------------
+
+
+@devices_bp.route("/setup-info", methods=["GET"])
+def get_setup_info():
+    settings = AppSettings.get_singleton()
+    hub_url = (settings.hub_url or "").strip().rstrip("/") or request.host_url.rstrip("/")
+    token = settings.pairing_token or ""
+    env_snippet = (
+        f"INKY_HUB_URL={hub_url}\n"
+        f"INKY_PAIRING_TOKEN={token}\n"
+        f"INKY_AUTO_ADOPT=true"
+    )
+    install_command = (
+        f"curl -fsSL https://raw.githubusercontent.com/Andersoersted/inky-node/main/install.sh "
+        f"| sudo INKY_HUB_URL=\"{hub_url}\" INKY_PAIRING_TOKEN=\"{token}\" bash"
+    )
+    return jsonify(
+        {
+            "hub_url": hub_url,
+            "pairing_token": token,
+            "env_snippet": env_snippet,
+            "install_command": install_command,
+        }
+    ), 200
+
+
+@devices_bp.route("/setup-info/rotate-token", methods=["POST"])
+def rotate_pairing_token():
+    settings = AppSettings.get_singleton()
+    settings.pairing_token = generate_pairing_token()
+    db.session.commit()
+    return jsonify({"pairing_token": settings.pairing_token}), 200
+
+
+@devices_bp.route("/setup-bundle", methods=["POST"])
+def download_setup_bundle():
+    """Generate a downloadable SD card bootfs file (`inky-node.env` or `firstrun.sh`)."""
+    data = request.get_json(silent=True) or {}
+    settings = AppSettings.get_singleton()
+    hub_url = (
+        str(data.get("hub_url") or "").strip().rstrip("/")
+        or (settings.hub_url or "").strip().rstrip("/")
+        or request.host_url.rstrip("/")
+    )
+    token = settings.pairing_token or ""
+    fmt = str(data.get("format") or "env").strip().lower()
+    friendly_name = str(data.get("friendly_name") or "").strip()
+    wifi_ssid = str(data.get("wifi_ssid") or "").strip()
+    wifi_password = str(data.get("wifi_password") or "")
+    wifi_country = re.sub(r"[^A-Z]", "", str(data.get("wifi_country") or "DK").upper())[:2] or "US"
+    auto_adopt = "true" if data.get("auto_adopt", True) else "false"
+    disable_unattended = "true" if data.get("disable_unattended_updates", True) else "false"
+
+    env_lines = [
+        "# Generated by InkyDocker — drop onto your SD card's bootfs partition",
+        f"INKY_HUB_URL={hub_url}",
+        f"INKY_PAIRING_TOKEN={token}",
+        f"INKY_AUTO_ADOPT={auto_adopt}",
+        f"INKY_DISABLE_UNATTENDED_UPDATES={disable_unattended}",
+    ]
+    if friendly_name:
+        env_lines.append(f"INKY_FRIENDLY_NAME={friendly_name}")
+    env_content = "\n".join(env_lines) + "\n"
+
+    if fmt == "env":
+        return Response(
+            env_content,
+            mimetype="text/plain; charset=utf-8",
+            headers={
+                "Content-Disposition": 'attachment; filename="inky-node.env"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+    if fmt != "firstrun":
+        return jsonify({"error": "format must be 'env' or 'firstrun'"}), 400
+
+    # Build a safe, idempotent Raspberry Pi OS first-boot script
+    wifi_block = ""
+    if wifi_ssid:
+        q_ssid = shlex.quote(wifi_ssid)
+        q_pass = shlex.quote(wifi_password)
+        q_country = shlex.quote(wifi_country)
+        wifi_block = f"""
+echo "[inky-setup] Configuring Wi-Fi ({wifi_country})..."
+rfkill unblock wifi || true
+raspi-config nonint do_wifi_country {q_country} || true
+if command -v nmcli >/dev/null 2>&1; then
+  nmcli dev wifi connect {q_ssid} password {q_pass} || true
+fi
+"""
+
+    unattended_block = ""
+    if disable_unattended == "true":
+        unattended_block = """
+echo "[inky-setup] Disabling OS unattended-upgrades (InkyDocker manages update schedule)..."
+systemctl disable --now apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service 2>/dev/null || true
+"""
+
+    script = f"""#!/bin/bash
+# Generated by InkyDocker — Zero-Touch Raspberry Pi OS Setup for inky-node
+# Drop this file onto the SD card's bootfs partition alongside standard Raspberry Pi OS Lite.
+set -euo pipefail
+exec > >(tee -a /var/log/inky-firstrun.log) 2>&1
+
+echo "[inky-setup] Starting zero-touch inky-node provisioning..."
+{wifi_block}
+echo "[inky-setup] Enabling SPI and I2C interfaces..."
+raspi-config nonint do_spi 0 || true
+raspi-config nonint do_i2c 0 || true
+{unattended_block}
+echo "[inky-setup] Writing /etc/inky-node/config.env..."
+mkdir -p /etc/inky-node
+cat <<'EOF_INKY_ENV' > /etc/inky-node/config.env
+{env_content.rstrip()}
+EOF_INKY_ENV
+chmod 600 /etc/inky-node/config.env
+
+echo "[inky-setup] Waiting for network connectivity..."
+for i in $(seq 1 30); do
+  if curl -fsS --max-time 3 {shlex.quote(hub_url + '/health')} >/dev/null 2>&1 || ping -c 1 -W 2 1.1.1.1 >/dev/null 2>&1; then
+    break
+  fi
+  sleep 2
+done
+
+echo "[inky-setup] Installing inky-node..."
+curl -fsSL https://raw.githubusercontent.com/Andersoersted/inky-node/main/install.sh \\
+  | INKY_HUB_URL={shlex.quote(hub_url)} \\
+    INKY_PAIRING_TOKEN={shlex.quote(token)} \\
+    INKY_AUTO_ADOPT={shlex.quote(auto_adopt)} \\
+    INKY_FRIENDLY_NAME={shlex.quote(friendly_name)} \\
+    bash
+
+rm -f /boot/firmware/firstrun.sh /boot/firstrun.sh || true
+echo "[inky-setup] Done! Rebooting..."
+reboot
+"""
+    return Response(
+        script,
+        mimetype="text/x-shellscript; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="firstrun.sh"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@devices_bp.route("/announce", methods=["POST"])
+def announce_node():
+    """Self-registration & heartbeat endpoint for inky-node instances."""
+    data = request.get_json(silent=True) or {}
+    settings = AppSettings.get_singleton()
+
+    provided_token = (
+        request.headers.get("X-Pairing-Token")
+        or data.get("pairing_token")
+        or ""
+    ).strip()
+    token_valid = bool(settings.pairing_token) and provided_token == settings.pairing_token
+
+    raw_address = str(data.get("address") or "").strip()
+    port = data.get("port", 5000)
+    if not raw_address:
+        remote_ip = (
+            request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+            or request.remote_addr
+            or ""
+        )
+        if not remote_ip:
+            return jsonify({"error": "Could not determine node address"}), 400
+        raw_address = f"{remote_ip}:{port}" if int(port) != 80 else remote_ip
+
+    node_id = str(data.get("node_id") or "").strip() or None
+    hostname = str(data.get("hostname") or "").strip() or None
+    model = str(data.get("model") or "").strip()
+    colour = str(data.get("colour") or data.get("color") or "").strip()
+    if data.get("display_name"):
+        display_name = str(data["display_name"]).strip()
+    elif model and colour:
+        display_name = f"{model} ({colour})"
+    elif model:
+        display_name = model
+    else:
+        display_name = "Inky Display"
+
+    res_val = data.get("resolution")
+    if isinstance(res_val, list) and len(res_val) == 2:
+        resolution = f"{res_val[0]}x{res_val[1]}"
+    elif isinstance(res_val, str) and "x" in res_val.lower():
+        resolution = res_val.lower()
+    else:
+        resolution = "800x480"
+
+    orient_raw = str(data.get("orientation") or "landscape").strip().lower()
+    orientation = "portrait" if orient_raw in ("portrait", "vertical") else "landscape"
+    node_version = str(data.get("version") or data.get("node_version") or "1.0").strip()
+    capabilities = data.get("capabilities") if isinstance(data.get("capabilities"), list) else []
+    api_token = str(data.get("api_token") or "").strip() or None
+    friendly_name = str(data.get("friendly_name") or hostname or raw_address).strip()
+
+    # Check if already adopted
+    existing = _find_existing_device(node_id, raw_address)
+    if existing:
+        existing.address = raw_address
+        if node_id:
+            existing.node_id = node_id
+        if hostname:
+            existing.hostname = hostname
+        existing.display_name = display_name
+        existing.resolution = resolution
+        existing.node_version = node_version
+        if capabilities:
+            existing.capabilities = capabilities
+        if api_token and token_valid:
+            existing.api_token = api_token
+        existing.online = True
+        existing.last_seen_at = datetime.now(timezone.utc)
+        db.session.commit()
+        return jsonify({"status": "updated", "adopted": True, "device": existing.to_dict()}), 200
+
+    # Auto-adopt if node presented valid pairing token and requested auto_adopt
+    if bool(data.get("auto_adopt")) and token_valid:
+        device = Device(
+            friendly_name=friendly_name,
+            address=raw_address,
+            color=_pick_next_color(),
+            orientation=orientation,
+            display_name=display_name,
+            resolution=resolution,
+            online=True,
+            node_id=node_id,
+            hostname=hostname,
+            node_version=node_version,
+            api_token=api_token,
+            last_seen_at=datetime.now(timezone.utc),
+        )
+        if capabilities:
+            device.capabilities = capabilities
+        db.session.add(device)
+        db.session.commit()
+        discovery_registry.remove(node_id or raw_address)
+        return jsonify({"status": "adopted", "adopted": True, "device": device.to_dict()}), 201
+
+    # Otherwise add to pending discovered nodes list
+    record = discovery_registry.record_node(
+        {
+            "node_id": node_id,
+            "friendly_name": friendly_name,
+            "hostname": hostname,
+            "address": raw_address,
+            "display_name": display_name,
+            "resolution": resolution,
+            "orientation": orientation,
+            "node_version": node_version,
+            "capabilities": capabilities,
+            "api_token": api_token,
+            "source": "announce",
+        }
+    )
+    return jsonify({"status": "pending", "adopted": False, "node": record}), 202
+
+
+@devices_bp.route("/discover", methods=["GET"])
+def discover_nodes():
+    """Return discovered/announced nodes, optionally running an active mDNS or subnet scan."""
+    do_scan = (request.args.get("scan") or "").lower() in ("1", "true", "yes")
+    subnet = (request.args.get("subnet") or "").strip()
+    port_raw = request.args.get("port", "5000")
+    try:
+        port = int(port_raw)
+    except ValueError:
+        port = 5000
+
+    scan_error: Optional[str] = None
+    if do_scan:
+        scan_mdns(timeout=2.0)
+    if subnet:
+        try:
+            scan_subnet(subnet, port=port, timeout=0.8)
+        except ValueError as exc:
+            scan_error = str(exc)
+
+    nodes = discovery_registry.list_nodes()
+    devices = Device.query.all()
+    by_node_id = {d.node_id: d.id for d in devices if d.node_id}
+    by_addr = {_normalize_addr_for_match(d.address): d.id for d in devices}
+
+    enriched = []
+    for n in nodes:
+        dev_id = (
+            by_node_id.get(n.get("node_id"))
+            if n.get("node_id")
+            else None
+        ) or by_addr.get(_normalize_addr_for_match(n.get("address", "")))
+        enriched.append({**n, "adopted": dev_id is not None, "device_id": dev_id})
+
+    payload: Dict[str, Any] = {"nodes": enriched}
+    if scan_error:
+        payload["error"] = scan_error
+    return jsonify(payload), 200
+
+
+@devices_bp.route("/adopt", methods=["POST"])
+def adopt_node():
+    """One-click adopt a discovered or announced inky-node into InkyDocker."""
+    data = request.get_json(silent=True) or {}
+    key = str(data.get("key") or data.get("node_id") or data.get("address") or "").strip()
+    cached = discovery_registry.get_with_token(key) if key else None
+
+    address = str(data.get("address") or (cached or {}).get("address") or "").strip()
+    if not address:
+        return jsonify({"error": "address or discovery key is required"}), 400
+
+    api_token = str(data.get("api_token") or (cached or {}).get("api_token") or "").strip() or None
+    node_id = str(data.get("node_id") or (cached or {}).get("node_id") or "").strip() or None
+
+    existing = _find_existing_device(node_id, address)
+    if existing:
+        discovery_registry.remove(key or address)
+        return jsonify({"device": existing.to_dict(), "already_adopted": True}), 200
+
+    # Try live probe for freshest metadata, fall back gracefully to cached discovery info
+    live_info: Optional[Dict[str, Any]] = None
+    try:
+        live_info = fetch_display_info(address, timeout=5.0, api_token=api_token)
+    except DeviceCommunicationError:
+        live_info = None
+
+    friendly_name = (
+        str(data.get("friendly_name") or "").strip()
+        or (cached or {}).get("friendly_name")
+        or (live_info or {}).get("hostname")
+        or address
+    )
+    orientation = (
+        str(data.get("orientation") or (live_info or {}).get("orientation") or (cached or {}).get("orientation") or "landscape")
+        .strip()
+        .lower()
+    )
+    if orientation not in ("landscape", "portrait"):
+        orientation = "landscape"
+
+    device = Device(
+        friendly_name=friendly_name,
+        address=address,
+        color=(data.get("color") or _pick_next_color()).strip(),
+        orientation=orientation,
+        display_name=(live_info or {}).get("display_name") or (cached or {}).get("display_name") or "Inky Display",
+        resolution=(live_info or {}).get("resolution") or (cached or {}).get("resolution") or "800x480",
+        online=live_info is not None or cached is not None,
+        node_id=(live_info or {}).get("node_id") or node_id,
+        hostname=(live_info or {}).get("hostname") or (cached or {}).get("hostname"),
+        node_version=(live_info or {}).get("node_version") or (cached or {}).get("node_version") or "1.0",
+        api_token=api_token,
+        last_seen_at=datetime.now(timezone.utc),
+    )
+    caps = (live_info or {}).get("capabilities") or (cached or {}).get("capabilities") or []
+    if caps:
+        device.capabilities = caps
+
+    db.session.add(device)
+    db.session.commit()
+    discovery_registry.remove(key or address)
+    return jsonify({"device": device.to_dict()}), 201
+
+
+# ---------------------------------------------------------------------------
+# Standard CRUD & Probe
+# ---------------------------------------------------------------------------
 
 
 @devices_bp.route("", methods=["GET"])
@@ -25,10 +456,11 @@ def list_devices():
 @devices_bp.route("/probe", methods=["GET"])
 def probe_device():
     address = (request.args.get("address") or "").strip()
+    api_token = (request.args.get("api_token") or request.headers.get("X-Inky-Token") or "").strip() or None
     if not address:
         return jsonify({"error": "Missing address parameter"}), 400
     try:
-        info = fetch_display_info(address, timeout=5.0)
+        info = fetch_display_info(address, timeout=5.0, api_token=api_token)
         return jsonify({"online": True, "info": info}), 200
     except DeviceCommunicationError as exc:
         return jsonify({"online": False, "error": str(exc)}), 502
@@ -42,15 +474,22 @@ def create_device():
     if not friendly_name or not address:
         return jsonify({"error": "friendly_name and address are required"}), 400
 
+    api_token = (data.get("api_token") or "").strip() or None
     device = Device(
         friendly_name=friendly_name,
         address=address,
-        color=(data.get("color") or "#3b82f6").strip(),
+        color=(data.get("color") or _pick_next_color()).strip(),
         orientation=(data.get("orientation") or "landscape").strip().lower(),
         display_name=(data.get("display_name") or "Unknown Display").strip(),
         resolution=(data.get("resolution") or "800x480").strip(),
         online=bool(data.get("online", False)),
+        node_id=(data.get("node_id") or "").strip() or None,
+        hostname=(data.get("hostname") or "").strip() or None,
+        node_version=(data.get("node_version") or "").strip() or None,
+        api_token=api_token,
     )
+    if isinstance(data.get("capabilities"), list):
+        device.capabilities = data["capabilities"]
     db.session.add(device)
     db.session.commit()
     return jsonify({"device": device.to_dict()}), 201
@@ -81,13 +520,32 @@ def update_device(device_id: int):
         device.resolution = str(data["resolution"]).strip()
     if "display_name" in data:
         device.display_name = str(data["display_name"] or "").strip()
+    if "api_token" in data:
+        token_val = str(data["api_token"] or "").strip()
+        device.api_token = token_val or None
+    if "auto_update_enabled" in data:
+        device.auto_update_enabled = bool(data["auto_update_enabled"])
+    if "auto_update_kind" in data:
+        kind = str(data["auto_update_kind"]).strip().lower()
+        if kind in ("app", "os", "both"):
+            device.auto_update_kind = kind
+    if "auto_update_day" in data:
+        day = str(data["auto_update_day"]).strip().lower()
+        if day in ("daily", "mon", "tue", "wed", "thu", "fri", "sat", "sun"):
+            device.auto_update_day = day
+    if "auto_update_time" in data:
+        t_val = str(data["auto_update_time"]).strip()
+        if re.match(r"^\d{2}:\d{2}$", t_val):
+            device.auto_update_time = t_val
     if "orientation" in data:
         new_orientation = str(data["orientation"]).strip().lower()
         if new_orientation in ("landscape", "portrait"):
             device.orientation = new_orientation
             if data.get("sync_remote"):
                 try:
-                    set_device_orientation_remote(device.address, new_orientation)
+                    set_device_orientation_remote(
+                        device.address, new_orientation, api_token=device.api_token
+                    )
                 except DeviceCommunicationError:
                     pass
 
@@ -110,8 +568,15 @@ def test_device(device_id: int):
     device = db.session.get(Device, device_id)
     if not device:
         return jsonify({"error": "Device not found"}), 404
-    online = check_device_online(device.address, timeout=5.0)
-    device.online = online
+    try:
+        info = fetch_display_info(device.address, timeout=5.0, api_token=device.api_token)
+        _apply_info_to_device(device, info)
+        online = True
+    except DeviceCommunicationError:
+        online = check_device_online(device.address, timeout=5.0, api_token=device.api_token)
+        device.online = online
+        if online:
+            device.last_seen_at = datetime.now(timezone.utc)
     db.session.commit()
     return jsonify({"online": online, "device": device.to_dict()}), 200
 
@@ -128,3 +593,162 @@ def device_history(device_id: int):
         .all()
     )
     return jsonify({"history": [r.to_dict() for r in rows]}), 200
+
+
+# ---------------------------------------------------------------------------
+# Node Control Panel Proxy Endpoints
+# ---------------------------------------------------------------------------
+
+
+@devices_bp.route("/<int:device_id>/status", methods=["GET"])
+def node_status(device_id: int):
+    """Fetch live info + metrics from a connected node in one round-trip."""
+    device = db.session.get(Device, device_id)
+    if not device:
+        return jsonify({"error": "Device not found"}), 404
+
+    info: Optional[Dict[str, Any]] = None
+    metrics: Dict[str, Any] = {"supported": False}
+    error: Optional[str] = None
+
+    try:
+        info = fetch_display_info(device.address, timeout=5.0, api_token=device.api_token)
+        _apply_info_to_device(device, info)
+        try:
+            metrics = fetch_node_metrics(device.address, timeout=5.0, api_token=device.api_token)
+        except DeviceCommunicationError:
+            metrics = {"supported": False}
+    except DeviceCommunicationError as exc:
+        device.online = False
+        error = str(exc)
+
+    db.session.commit()
+    return jsonify(
+        {
+            "online": bool(device.online),
+            "device": device.to_dict(),
+            "info": info,
+            "metrics": metrics,
+            "error": error,
+        }
+    ), 200
+
+
+@devices_bp.route("/<int:device_id>/metrics", methods=["GET"])
+def node_metrics(device_id: int):
+    device = db.session.get(Device, device_id)
+    if not device:
+        return jsonify({"error": "Device not found"}), 404
+    try:
+        metrics = fetch_node_metrics(device.address, timeout=5.0, api_token=device.api_token)
+        return jsonify({"metrics": metrics}), 200
+    except DeviceCommunicationError as exc:
+        return jsonify({"error": str(exc)}), 502
+
+
+@devices_bp.route("/<int:device_id>/preview", methods=["GET"])
+def node_preview(device_id: int):
+    device = db.session.get(Device, device_id)
+    if not device:
+        return jsonify({"error": "Device not found"}), 404
+    try:
+        img_bytes, content_type = fetch_node_preview(
+            device.address, timeout=10.0, api_token=device.api_token
+        )
+        return Response(
+            img_bytes,
+            mimetype=content_type,
+            headers={"Cache-Control": "no-store, max-age=0"},
+        )
+    except DeviceCommunicationError as exc:
+        return jsonify({"error": str(exc)}), 502
+
+
+@devices_bp.route("/<int:device_id>/actions/<string:action>", methods=["POST"])
+def node_action(device_id: int, action: str):
+    device = db.session.get(Device, device_id)
+    if not device:
+        return jsonify({"error": "Device not found"}), 404
+
+    payload = request.get_json(silent=True) or {}
+    try:
+        result = trigger_node_action(
+            device.address,
+            action=action,
+            payload=payload,
+            timeout=30.0,
+            api_token=device.api_token,
+        )
+        return jsonify({"ok": True, "action": action, "result": result}), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except DeviceUnsupportedActionError as exc:
+        return jsonify({"error": str(exc), "unsupported": True}), 501
+    except DeviceCommunicationError as exc:
+        return jsonify({"error": str(exc)}), 502
+
+
+@devices_bp.route("/<int:device_id>/logs", methods=["GET"])
+def node_logs(device_id: int):
+    device = db.session.get(Device, device_id)
+    if not device:
+        return jsonify({"error": "Device not found"}), 404
+    try:
+        lines = max(10, min(int(request.args.get("lines", "100")), 500))
+    except ValueError:
+        lines = 100
+    try:
+        logs = fetch_node_logs(
+            device.address, lines=lines, timeout=10.0, api_token=device.api_token
+        )
+        return jsonify(logs), 200
+    except DeviceCommunicationError as exc:
+        return jsonify({"error": str(exc)}), 502
+
+
+@devices_bp.route("/<int:device_id>/upload", methods=["POST"])
+def quick_upload_to_node(device_id: int):
+    """Quickly push a one-off image file directly to a node from its Control Panel."""
+    device = db.session.get(Device, device_id)
+    if not device:
+        return jsonify({"error": "Device not found"}), 404
+
+    file = request.files.get("file")
+    if not file or not file.filename:
+        return jsonify({"error": "No image file provided"}), 400
+
+    try:
+        raw_bytes = file.read()
+        final_img = prepare_image_for_device(
+            BytesIO(raw_bytes),  # type: ignore[arg-type]
+            resolution=device.resolution,
+            orientation=device.orientation,
+            crop_info=None,
+            rotate_for_hardware=True,
+        )
+        jpeg_bytes = image_to_jpeg_bytes(final_img, quality=95)
+        send_image_to_device(
+            device.address,
+            jpeg_bytes,
+            file.filename,
+            extra_data={"source": "direct_upload", "title": file.filename},
+            api_token=device.api_token,
+        )
+    except DeviceCommunicationError as exc:
+        return jsonify({"error": str(exc)}), 502
+    except Exception as exc:
+        return jsonify({"error": f"Failed to process image: {exc}"}), 400
+
+    now = datetime.now(timezone.utc)
+    device.online = True
+    device.last_seen_at = now
+    device.last_sent_at = now
+    history = SendHistory(
+        content_id=None,
+        device_id=device.id,
+        status="success",
+        message=f"Direct upload: {file.filename}",
+    )
+    db.session.add(history)
+    db.session.commit()
+    return jsonify({"status": "sent", "device": device.to_dict()}), 200

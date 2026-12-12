@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import secrets
 from backend.extensions import db
+
+
+def generate_pairing_token() -> str:
+    return secrets.token_urlsafe(24)
 
 
 class AppSettings(db.Model):
@@ -19,12 +24,19 @@ class AppSettings(db.Model):
 
     default_location = db.Column(db.String(128), default="Copenhagen", nullable=False)
 
+    # Hub pairing / node onboarding
+    pairing_token = db.Column(db.String(128), nullable=True, default=generate_pairing_token)
+    hub_url = db.Column(db.String(256), nullable=True, default="")
+
     @classmethod
     def get_singleton(cls) -> "AppSettings":
         settings = cls.query.first()
         if not settings:
-            settings = cls()
+            settings = cls(pairing_token=generate_pairing_token())
             db.session.add(settings)
+            db.session.commit()
+        elif not settings.pairing_token:
+            settings.pairing_token = generate_pairing_token()
             db.session.commit()
         return settings
 
@@ -37,4 +49,6 @@ class AppSettings(db.Model):
             "ai_max_tags": self.ai_max_tags,
             "ai_min_confidence": self.ai_min_confidence,
             "default_location": self.default_location,
+            "pairing_token": self.pairing_token or "",
+            "hub_url": self.hub_url or "",
         }

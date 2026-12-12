@@ -9,3 +9,4 @@ APScheduler>=3.11.0
 gunicorn>=23.0.0
 python-dotenv>=1.0.1
 tzdata>=2024.2
+zeroconf>=0.136.0

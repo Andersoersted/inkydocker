@@ -12,6 +12,7 @@ A clean, modern Docker application for controlling networked e-ink displays (suc
 - **Display & Crop Studio**: Interactive pan/zoom cropping locked to each display's exact aspect ratio and orientation (landscape or portrait), with **Fill & Crop** and **Fit Whole Image (letterbox matte)** framing saved per display.
 - **Integrated AI Auto-Tagging**: Automatically tags uploaded photos in the background using OpenCLIP (`small` / `medium` / `large`), with one-click retagging and instant tag search.
 - **Effortless Scheduling & Photo Playlists**: Visual 7-day overview + rules supporting One-Time, Daily, Weekly, Monthly, Every-N-Minutes (great for Weather/RSS/Webpages with auto-refresh), and **Photo Rotation Playlists** (filter by favorites or AI tags).
+- **Easy `inky-node` Discovery & Control Panel**: Auto-discover nodes via mDNS, LAN subnet scan, or zero-config self-registration (with a copy-paste setup command & pairing token). Click any connected display to open its live **Node Control Panel** (screen preview, CPU/RAM/disk/temp telemetry, direct image push, clear/info card, orientation, remote update/reboot, and live logs). See [docs/NODE_PROTOCOL.md](docs/NODE_PROTOCOL.md) for the modernized `inky-node` v1 API spec (with legacy `rpiinky` fallback).
 - **Single-Container Simplicity**: React 19 + Vite + Tailwind CSS v4 frontend built into a single lightweight Python 3.12 container—no Redis, Celery, or Supervisor required.
 
 ## Quick Start (Docker)

@@ -9,6 +9,9 @@ services:
     image: ${DOCKER_USERNAME:-yourusername}/inkydocker:${IMAGE_TAG:-latest}${USE_GPU:+-gpu}
     ports:
       - "${PORT:-5001}:5001"
+    # Optional (Linux): uncomment network_mode: host to enable mDNS (_inkynode._tcp) auto-discovery.
+    # Node self-registration (/api/v1/devices/announce) and Subnet Scan work in default bridge mode too.
+    # network_mode: host
     volumes:
       - ./data:/app/data
       - ./images:/app/images

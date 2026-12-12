@@ -15,11 +15,70 @@ export interface Device {
   display_name: string
   resolution: string
   online: boolean
+  node_id: string | null
+  hostname: string | null
+  node_version: string | null
+  has_token: boolean
+  capabilities: string[]
+  last_seen_at: string | null
+  auto_update_enabled: boolean
+  auto_update_kind: 'app' | 'os' | 'both'
+  auto_update_day: 'daily' | 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
+  auto_update_time: string
+  last_update_at: string | null
+  last_update_status: string | null
+  last_update_message: string | null
   last_sent_content_id: number | null
   last_sent: LastSentPreview | null
   last_sent_at: string | null
   created_at: string | null
 }
+
+export interface DiscoveredNode {
+  key: string
+  node_id: string | null
+  friendly_name: string
+  hostname: string | null
+  address: string
+  display_name: string
+  resolution: string
+  orientation: 'landscape' | 'portrait'
+  node_version: string
+  capabilities: string[]
+  source: 'mdns' | 'announce' | 'scan' | string
+  has_token: boolean
+  last_seen_at: string
+  adopted: boolean
+  device_id: number | null
+}
+
+export interface NodeSetupInfo {
+  hub_url: string
+  pairing_token: string
+  env_snippet: string
+  install_command: string
+}
+
+export interface NodeMetrics {
+  supported: boolean
+  cpu_percent?: number | null
+  memory_percent?: number | null
+  disk_percent?: number | null
+  temperature_c?: number | null
+  uptime_seconds?: number | null
+  load_avg?: number[] | null
+  ip_address?: string | null
+}
+
+export interface NodeStatusResponse {
+  online: boolean
+  device: Device
+  info: Record<string, unknown> | null
+  metrics: NodeMetrics
+  error: string | null
+}
+
+export type NodeAction = 'clear' | 'test' | 'reboot' | 'update' | 'system_update'
 
 export interface ContentItem {
   id: number
@@ -83,6 +142,8 @@ export interface AppSettings {
   ai_max_tags: number
   ai_min_confidence: number
   default_location: string
+  pairing_token?: string
+  hub_url?: string
 }
 
 export interface AIStatus {
@@ -114,19 +175,91 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  // Devices
+  // Devices & Nodes
   listDevices: () => request<{ devices: Device[] }>('/api/v1/devices'),
-  probeDevice: (address: string) =>
-    request<{ online: boolean; info?: { display_name: string; resolution: string } }>(
-      `/api/v1/devices/probe?address=${encodeURIComponent(address)}`,
-    ),
-  createDevice: (payload: Partial<Device>) =>
+  getSetupInfo: () => request<NodeSetupInfo>('/api/v1/devices/setup-info'),
+  rotatePairingToken: () =>
+    request<{ pairing_token: string }>('/api/v1/devices/setup-info/rotate-token', {
+      method: 'POST',
+    }),
+  downloadSetupBundle: async (payload: {
+    format: 'env' | 'firstrun'
+    friendly_name?: string
+    wifi_ssid?: string
+    wifi_password?: string
+    wifi_country?: string
+    auto_adopt?: boolean
+    disable_unattended_updates?: boolean
+  }) => {
+    const res = await fetch('/api/v1/devices/setup-bundle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}))
+      throw new Error(err.error || `Download failed (${res.status})`)
+    }
+    const blob = await res.blob()
+    const filename = payload.format === 'firstrun' ? 'firstrun.sh' : 'inky-node.env'
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+  },
+  discoverNodes: (params?: { scan?: boolean; subnet?: string; port?: number }) => {
+    const qs = new URLSearchParams()
+    if (params?.scan) qs.set('scan', 'true')
+    if (params?.subnet) qs.set('subnet', params.subnet)
+    if (params?.port) qs.set('port', String(params.port))
+    const query = qs.toString()
+    return request<{ nodes: DiscoveredNode[]; error?: string }>(
+      `/api/v1/devices/discover${query ? `?${query}` : ''}`,
+    )
+  },
+  adoptNode: (payload: {
+    key?: string
+    address?: string
+    friendly_name?: string
+    color?: string
+    orientation?: 'landscape' | 'portrait'
+    api_token?: string
+  }) =>
+    request<{ device: Device; already_adopted?: boolean }>('/api/v1/devices/adopt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  probeDevice: (address: string, apiToken?: string) => {
+    const qs = new URLSearchParams({ address })
+    if (apiToken) qs.set('api_token', apiToken)
+    return request<{
+      online: boolean
+      info?: {
+        display_name: string
+        resolution: string
+        orientation?: 'landscape' | 'portrait'
+        node_id?: string | null
+        hostname?: string | null
+        node_version?: string | null
+        capabilities?: string[]
+      }
+    }>(`/api/v1/devices/probe?${qs.toString()}`)
+  },
+  createDevice: (payload: Partial<Device> & { api_token?: string }) =>
     request<{ device: Device }>('/api/v1/devices', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
-  updateDevice: (id: number, payload: Partial<Device> & { sync_remote?: boolean }) =>
+  updateDevice: (
+    id: number,
+    payload: Partial<Device> & { sync_remote?: boolean; api_token?: string },
+  ) =>
     request<{ device: Device }>(`/api/v1/devices/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -138,6 +271,28 @@ export const api = {
     request<{ online: boolean; device: Device }>(`/api/v1/devices/${id}/test`, { method: 'POST' }),
   deviceHistory: (id: number) =>
     request<{ history: SendHistoryRow[] }>(`/api/v1/devices/${id}/history`),
+  getNodeStatus: (id: number) => request<NodeStatusResponse>(`/api/v1/devices/${id}/status`),
+  getNodePreviewUrl: (id: number, cacheBust: number) =>
+    `/api/v1/devices/${id}/preview?t=${cacheBust}`,
+  runNodeAction: (id: number, action: NodeAction, payload?: Record<string, unknown>) =>
+    request<{ ok: boolean; action: string; result: Record<string, unknown> }>(
+      `/api/v1/devices/${id}/actions/${action}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload ?? {}),
+      },
+    ),
+  getNodeLogs: (id: number, lines = 100) =>
+    request<{ supported: boolean; lines: string[] }>(`/api/v1/devices/${id}/logs?lines=${lines}`),
+  uploadDirectToNode: (id: number, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<{ status: string; device: Device }>(`/api/v1/devices/${id}/upload`, {
+      method: 'POST',
+      body: form,
+    })
+  },
 
   // Content
   listContent: (params?: { kind?: string; q?: string; favorite?: boolean }) => {

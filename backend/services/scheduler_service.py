@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import logging
+from datetime import timezone
 from typing import Optional
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from backend.extensions import db
 from backend.models import ContentItem, Device, ScheduleRule
-from backend.services.device_client import check_device_online
+from backend.services.device_client import (
+    DeviceCommunicationError,
+    check_device_online,
+    trigger_node_action,
+)
 from backend.services.display_pipeline import send_content_to_device
 from backend.services.time_helpers import compute_next_run, get_timezone, now_local, parse_iso_datetime
 
@@ -114,13 +119,80 @@ def run_due_schedules(app) -> int:
     return executed
 
 
+WEEKDAY_CODES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def _parse_hhmm(value: Optional[str]) -> tuple[int, int]:
+    try:
+        parts = (value or "03:00").strip().split(":")
+        return max(0, min(23, int(parts[0]))), max(0, min(59, int(parts[1])))
+    except Exception:
+        return 3, 0
+
+
+def run_due_node_updates(app) -> int:
+    """Trigger scheduled Raspberry Pi OS / inky-node updates on devices whose window is due."""
+    triggered = 0
+    with app.app_context():
+        now = now_local()
+        tz = get_timezone()
+        today_code = WEEKDAY_CODES[now.weekday()]
+        devices = Device.query.filter_by(auto_update_enabled=True).all()
+
+        for device in devices:
+            day_cfg = (device.auto_update_day or "sun").strip().lower()
+            if day_cfg != "daily" and day_cfg != today_code:
+                continue
+
+            sched_h, sched_m = _parse_hhmm(device.auto_update_time)
+            if (now.hour, now.minute) < (sched_h, sched_m):
+                continue
+
+            # Skip if already ran today in local timezone
+            if device.last_update_at:
+                last_dt = device.last_update_at
+                if last_dt.tzinfo is None:
+                    last_dt = last_dt.replace(tzinfo=timezone.utc)
+                if last_dt.astimezone(tz).date() == now.date():
+                    continue
+
+            kind = (device.auto_update_kind or "both").strip().lower()
+            actions = ["update", "system_update"] if kind == "both" else (
+                ["system_update"] if kind == "os" else ["update"]
+            )
+            messages = []
+            status = "success"
+            for action in actions:
+                try:
+                    res = trigger_node_action(
+                        device.address,
+                        action=action,
+                        timeout=30.0,
+                        api_token=device.api_token,
+                    )
+                    messages.append(f"{action}: {res.get('message', 'ok')}")
+                except DeviceCommunicationError as exc:
+                    status = "error"
+                    messages.append(f"{action} failed: {exc}")
+                    break
+
+            device.last_update_at = now.astimezone(timezone.utc)
+            device.last_update_status = status
+            device.last_update_message = "; ".join(messages)[:500]
+            db.session.commit()
+            triggered += 1
+    return triggered
+
+
 def poll_devices_online(app) -> int:
     """Update online status for all registered devices."""
     changes = 0
     with app.app_context():
         devices = Device.query.all()
         for device in devices:
-            online = check_device_online(device.address, timeout=4.0)
+            online = check_device_online(
+                device.address, timeout=4.0, api_token=device.api_token
+            )
             if device.online != online:
                 device.online = online
                 changes += 1
@@ -156,6 +228,14 @@ class SchedulerManager:
             seconds=60,
             args=[app],
             id="poll_devices_online",
+            replace_existing=True,
+        )
+        self.scheduler.add_job(
+            run_due_node_updates,
+            "interval",
+            seconds=60,
+            args=[app],
+            id="run_due_node_updates",
             replace_existing=True,
         )
         self.scheduler.start()
