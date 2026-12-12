@@ -119,17 +119,20 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
       {/* 7-Day Visual Strip */}
       <div className="rounded-2xl border border-stone-200 bg-white p-4">
         <div className="mb-3 flex items-center gap-2 text-xs font-semibold tracking-wide text-stone-500 uppercase">
-          <Calendar className="h-4 w-4" /> Next 7 Days Overview
+          <Calendar className="h-4 w-4" /> Next 7 Days · First run of each schedule per day
         </div>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
           {days.map((day) => {
             const dayEnd = new Date(day)
             dayEnd.setDate(day.getDate() + 1)
-            const dayRules = schedules.filter((r) => {
-              if (!r.enabled) return false
-              const dt = new Date(r.next_run_at)
-              return dt >= day && dt < dayEnd
-            })
+            const dayRules = schedules.flatMap((rule) => {
+              if (!rule.enabled) return []
+              const first = (rule.first_runs ?? [rule.next_run_at]).find((iso) => {
+                const dt = new Date(iso)
+                return dt >= day && dt < dayEnd
+              })
+              return first ? [{ ...rule, next_run_at: first }] : []
+            }).sort((a, b) => Date.parse(a.next_run_at) - Date.parse(b.next_run_at))
             const isToday = day.getTime() === today.getTime()
             return (
               <div

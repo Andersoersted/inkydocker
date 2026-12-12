@@ -7,7 +7,7 @@ from flask import Blueprint, jsonify, request
 from backend.extensions import db
 from backend.models import ContentItem, Device, ScheduleRule
 from backend.services.scheduler_service import execute_schedule_rule
-from backend.services.time_helpers import compute_next_run, parse_iso_datetime
+from backend.services.time_helpers import compute_next_run, first_runs_by_day, parse_iso_datetime
 
 schedules_bp = Blueprint("api_schedules", __name__, url_prefix="/api/v1/schedules")
 
@@ -19,7 +19,15 @@ def list_schedules():
     rules = db.session.scalars(
         db.select(ScheduleRule).order_by(ScheduleRule.next_run_at.asc())
     ).all()
-    return jsonify({"schedules": [r.to_dict() for r in rules]}), 200
+    schedules = []
+    for rule in rules:
+        data = rule.to_dict()
+        if rule.enabled:
+            data["first_runs"] = first_runs_by_day(
+                parse_iso_datetime(rule.next_run_at), rule.rule_type, rule.interval_minutes
+            )
+        schedules.append(data)
+    return jsonify({"schedules": schedules}), 200
 
 
 @schedules_bp.route("", methods=["POST"])
@@ -64,6 +72,7 @@ def create_schedule():
         content_id=content.id if content else None,
         rule_type=rule_type,
         next_run_at=dt.isoformat(),
+        monthly_day=dt.day if rule_type == "monthly" else None,
         interval_minutes=int(data["interval_minutes"]) if data.get("interval_minutes") else None,
         playlist_tag=(data.get("playlist_tag") or "").strip() or None,
         playlist_favorites_only=bool(data.get("playlist_favorites_only", False)),
@@ -107,6 +116,8 @@ def update_schedule(schedule_id: int):
             rule.next_run_at = parse_iso_datetime(data["next_run_at"]).isoformat()
         except Exception as exc:
             return jsonify({"error": f"Invalid next_run_at: {exc}"}), 400
+    if "next_run_at" in data or "rule_type" in data:
+        rule.monthly_day = parse_iso_datetime(rule.next_run_at).day if rule.rule_type == "monthly" else None
     if "interval_minutes" in data:
         rule.interval_minutes = int(data["interval_minutes"]) if data["interval_minutes"] else None
     if "playlist_tag" in data:
@@ -151,7 +162,9 @@ def skip_schedule(schedule_id: int):
         return jsonify({"error": "Cannot skip a one-time schedule"}), 400
 
     dt = parse_iso_datetime(rule.next_run_at)
-    next_dt = compute_next_run(dt, rule.rule_type, rule.interval_minutes)
+    if rule.rule_type == "monthly" and not rule.monthly_day:
+        rule.monthly_day = dt.day
+    next_dt = compute_next_run(dt, rule.rule_type, rule.interval_minutes, rule.monthly_day)
     if not next_dt:
         return jsonify({"error": "Could not compute next occurrence"}), 400
     rule.next_run_at = next_dt.isoformat()

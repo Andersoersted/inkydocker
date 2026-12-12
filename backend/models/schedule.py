@@ -38,6 +38,7 @@ class ScheduleRule(db.Model):
 
     rule_type: Mapped[str] = mapped_column(String(24), nullable=False, default="once")
     next_run_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    monthly_day: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     interval_minutes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     # Playlist filters (used when rule_type == 'playlist')

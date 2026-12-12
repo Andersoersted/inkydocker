@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from calendar import monthrange
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -43,6 +44,7 @@ def compute_next_run(
     current_dt: datetime,
     rule_type: str,
     interval_minutes: int | None = None,
+    monthly_day: int | None = None,
 ) -> datetime | None:
     """Compute the next run datetime for a schedule rule, or None for one-time rules."""
     rt = (rule_type or "once").strip().lower()
@@ -53,8 +55,30 @@ def compute_next_run(
     if rt == "weekly":
         return current_dt + timedelta(weeks=1)
     if rt == "monthly":
-        return current_dt + timedelta(days=30)
+        year = current_dt.year + (current_dt.month == 12)
+        month = current_dt.month % 12 + 1
+        day = min(monthly_day or current_dt.day, monthrange(year, month)[1])
+        return current_dt.replace(year=year, month=month, day=day)
     if rt in ("interval", "playlist"):
         mins = max(1, int(interval_minutes or 60))
         return current_dt + timedelta(minutes=mins)
     return None
+
+
+def first_runs_by_day(start: datetime, rule_type: str, interval_minutes: int | None) -> list[str]:
+    """Show one entry per day for the upcoming week, even for minute playlists."""
+    end = start.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=7)
+    runs = []
+    current = start
+    while current < end:
+        runs.append(current.isoformat())
+        if rule_type == "daily":
+            current += timedelta(days=1)
+        elif rule_type in ("interval", "playlist"):
+            step = timedelta(minutes=max(1, interval_minutes or 60))
+            midnight = current.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+            steps, remainder = divmod(midnight - current, step)
+            current += step * (steps + bool(remainder))
+        else:
+            break
+    return runs

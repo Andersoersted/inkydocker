@@ -90,3 +90,26 @@ def test_settings_and_health(client):
     models_resp = client.get("/api/v1/settings/ai/models")
     assert models_resp.status_code == 200
     assert len(models_resp.get_json()["models"]) == 3
+
+
+def test_calendar_month_end_and_copenhagen_dst(client, sample_device, monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/Copenhagen")
+    photo = client.post("/api/v1/content/upload", data={"file": (make_image_bytes(), "a.jpg")})
+    rule = client.post("/api/v1/schedules", json={
+        "device_id": sample_device, "content_id": photo.get_json()["items"][0]["id"],
+        "rule_type": "monthly", "next_run_at": "2028-01-31T08:30:00+01:00",
+    }).get_json()["schedule"]
+    skip = f"/api/v1/schedules/{rule['id']}/skip"
+    assert client.post(skip).get_json()["schedule"]["next_run_at"] == "2028-02-29T08:30:00+01:00"
+    assert client.post(skip).get_json()["schedule"]["next_run_at"] == "2028-03-31T08:30:00+02:00"
+
+
+def test_repeating_calendar_preview_is_bounded(client, sample_device):
+    client.post("/api/v1/schedules", json={
+        "device_id": sample_device, "rule_type": "playlist",
+        "interval_minutes": 1, "next_run_at": "2028-01-31T17:15:00",
+    })
+    runs = client.get("/api/v1/schedules").get_json()["schedules"][0]["first_runs"]
+    assert len(runs) == 7
+    assert runs[0].startswith("2028-01-31T17:15:00")
+    assert runs[1].startswith("2028-02-01T00:00:00")

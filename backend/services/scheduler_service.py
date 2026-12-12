@@ -80,12 +80,14 @@ def execute_schedule_rule(rule: ScheduleRule) -> dict:
         except Exception:
             base_dt = now
 
-        next_dt = compute_next_run(base_dt, rule.rule_type, rule.interval_minutes)
+        if rule.rule_type == "monthly" and not rule.monthly_day:
+            rule.monthly_day = base_dt.day
+        next_dt = compute_next_run(base_dt, rule.rule_type, rule.interval_minutes, rule.monthly_day)
         if next_dt is None:
             rule.enabled = False
         else:
             while next_dt <= now:
-                nxt = compute_next_run(next_dt, rule.rule_type, rule.interval_minutes)
+                nxt = compute_next_run(next_dt, rule.rule_type, rule.interval_minutes, rule.monthly_day)
                 if nxt is None or nxt <= next_dt:
                     break
                 next_dt = nxt
