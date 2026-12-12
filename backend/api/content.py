@@ -404,6 +404,14 @@ def serve_media(filename: str):
     filepath = safe_file_path(media_folder, filename)
     if not filepath or not os.path.exists(filepath):
         return "Not Found", 404
+    # Crop Studio needs a browser-readable, upright view. Leave the local
+    # original intact for full-resolution display rendering.
+    if request.args.get("view") == "1" and not filename.endswith((".jpg", ".png", ".webp", ".gif")):
+        with Image.open(filepath) as source:
+            data = BytesIO()
+            auto_orient_image(source).convert("RGB").save(data, format="JPEG", quality=95)
+            data.seek(0)
+            return send_file(data, mimetype="image/jpeg")
     return send_from_directory(media_folder, filename)
 
 

@@ -43,16 +43,21 @@ In **Schedule → New Schedule**, choose a display and **Single photo**, **Webpa
 - For a webpage or widget, choose a refresh at the start or an interval. Keep **Refresh before sending** checked for current headlines or weather. The last usable capture is kept if a refresh fails.
 - Rotate **All photos**, **Pick photos** in the desired order, or choose an **Immich album**. Each block restarts its timer at opening and continues through its own photo list. Intervals run from five minutes to seven days. The default is two hours.
 
-### Rotate a shared Immich album
+### Control a display from Immich
 
-1. Open **Settings → Immich Album Sync**. Enter the server URL and a key with `album.read`, `asset.read`, `asset.view` and, for originals, [`asset.download`](https://github.com/immich-app/immich/blob/main/server/src/controllers/asset-media.controller.ts). Choose **Original** for full-resolution cropping.
-2. Select **Test & Load Albums**, then **Subscribe**. New photos copy into the Library on sync. The default interval is 60 minutes. Zero turns off background sync. **Sync All Now** runs it immediately.
-3. In **Library**, open a photo and select the target display. Frame it and choose **Save Only** for each display. Crop coordinates refer to the full, upright source image. Rendering crops first, resizes once to the target resolution, then rotates for portrait hardware.
-4. Choose **Schedule → New Schedule → Photo Rotation**, select the display and subscribed album, and set the start time and interval. The default is 120 minutes. Rotation and sync intervals are independent.
+1. Open **Settings → Immich Album Sync**. Enter the server URL and a read-only key with `album.read`, `asset.read`, `asset.view` and, for originals, [`asset.download`](https://github.com/immich-app/immich/blob/main/server/src/controllers/asset-media.controller.ts). Choose **Original** to preserve the downloaded files, including their metadata. **Preview** uses smaller copies.
+2. Select **Test & Load Albums**, then **Subscribe**. InkyDocker copies photos into a local album with the same name. Videos are skipped. A photo in several albums uses one local file.
+3. In **Library**, select the display and open the album. To adjust framing, open a photo and choose **Save Only** for that display. Cropping and resizing happen at display time. The local original stays intact.
+4. Choose **Rotate album** and set the timing. Leave **Favorites only** off to rotate every photo. You can also use **Schedule → New Schedule → Photo Rotation → Immich album**.
+5. Add or remove photos in Immich. After a successful sync, the next scheduled refresh uses the current album. The rotation follows the album through renames. Albums with identical names stay separate.
 
-InkyDocker only reads from Immich. Each subscribed album has a local copy of its photos in the Library, and rotations follow the album ID through renames. On Immich 3, InkyDocker reads the album contents in pages and checks the full item count before syncing.
+New installations check for changes every 15 minutes. Existing hubs keep their saved interval. Set **Auto-Sync Interval** to zero for manual sync. Use **Sync now** in Library for one album or **Sync All Now** in Settings for all subscriptions. To display the next photo immediately after syncing, use **Run Now** on the schedule. The default rotation interval is two hours.
 
-When a photo leaves the album, it leaves the rotation after a successful sync. The default is to keep the local copy. Enable **Delete local copies of photos removed from this album** to remove it from InkyDocker as well. Copies used by another subscription stay in the Library. Incomplete listings and failed downloads defer cleanup. Deleting a local copy never deletes the original in Immich.
+InkyDocker only reads from Immich. On Immich 3 it checks all pages against the album count before making changes. Failed listings keep the last local album available. Failed downloads defer removals. When a confirmed empty album reaches its next scheduled refresh, InkyDocker clears its own last image and waits for photos to return. A queued album photo removed before the managed Pi collects it is cancelled.
+
+Photos removed from an album leave its rotation. The Library keeps the local copies by default. To clean them up, enable **Delete local copies of photos removed from this album** on that subscription. A copy still used by another subscription stays in the Library. Manually deleting a copy in InkyDocker leaves the original in Immich and the next sync can restore it.
+
+**Upgrading an existing hub** · InkyDocker backs up SQLite before adding the source fields. The first sync can download previously converted photos again to store their original bytes. Allow space for the staged downloads. Existing photo IDs, crop settings and schedules are retained.
 
 ### Automatic photo tagging
 

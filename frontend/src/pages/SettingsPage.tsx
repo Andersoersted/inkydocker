@@ -42,6 +42,8 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
   }
 
   async function loadImmichData(tryRemote = true) {
+    queryClient.invalidateQueries({ queryKey: ['immich-subscriptions'] })
+    queryClient.invalidateQueries({ queryKey: ['schedules'] })
     try {
       const subRes = await api.listImmichSubscriptions()
       setSubscriptions(subRes.subscriptions)
@@ -299,7 +301,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
         </div>
         <p className="mb-4 text-xs text-stone-500">
           InkyDocker copies photos from subscribed albums into your Library. It never changes or deletes anything in Immich.
-          Choose an album in Schedule → Photo Rotation.
+          Open the album in Library and choose Rotate album to follow additions and removals on a display.
         </p>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -363,6 +365,12 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
           </div>
         </div>
 
+        <p className="mt-2 text-xs text-stone-500">
+          {settings.immich_sync_interval_minutes
+            ? `Check albums every ${settings.immich_sync_interval_minutes} min. Set 0 for manual sync.`
+            : 'Automatic sync is off. Choose Sync All Now to update your albums.'}
+          {' '}Each display follows its own rotation schedule.
+        </p>
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs text-stone-500">
             Allow <code>album.read</code>, <code>asset.read</code> and <code>asset.view</code>.

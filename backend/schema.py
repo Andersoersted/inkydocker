@@ -50,7 +50,13 @@ def initialize_database() -> None:
             "last_update_status": "VARCHAR(32)",
             "last_update_message": "TEXT",
         },
-        "content_items": {"ai_tags": "TEXT"},
+        "content_items": {
+            "ai_tags": "TEXT",
+            "immich_asset_id": "VARCHAR(128)",
+            "immich_quality": "VARCHAR(20)",
+            "immich_checksum": "VARCHAR(128)",
+        },
+        "send_history": {"immich_album_id": "VARCHAR(128)"},
         "schedule_rules": {
             "monthly_day": "INTEGER",
             "immich_album_id": "VARCHAR(128)",

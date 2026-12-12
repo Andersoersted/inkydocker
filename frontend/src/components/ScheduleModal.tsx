@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Globe, Image, Images, X } from 'lucide-react'
-import { api, type ContentItem, type Device } from '../api/client'
+import { api, type ContentItem, type Device, type LocalAlbum } from '../api/client'
 import { BlockTiming, initialTiming, timingPayload } from './BlockTiming'
 import { PhotoSource, type Source } from './PhotoSource'
 
@@ -8,6 +8,7 @@ interface ScheduleModalProps {
   devices: Device[]
   items: ContentItem[]
   preselectedItem?: ContentItem | null
+  preselectedAlbum?: LocalAlbum
   preselectedDeviceId?: number | null
   onClose: () => void
   onCreated: () => void
@@ -29,10 +30,10 @@ const types = [
 const field = 'mt-1 w-full min-w-0 rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-stone-900'
 
 export function ScheduleModal({
-  devices, items, preselectedItem, preselectedDeviceId, onClose, onCreated,
+  devices, items, preselectedItem, preselectedAlbum, preselectedDeviceId, onClose, onCreated,
 }: ScheduleModalProps) {
   const [kind, setKind] = useState<typeof types[number][0]>(
-    preselectedItem && preselectedItem.kind !== 'photo' ? 'live' : 'photo',
+    preselectedAlbum ? 'playlist' : preselectedItem && preselectedItem.kind !== 'photo' ? 'live' : 'photo',
   )
   const [deviceId, setDeviceId] = useState(preselectedDeviceId ?? devices[0]?.id ?? 0)
   const [contentId, setContentId] = useState(preselectedItem?.id)
@@ -41,7 +42,8 @@ export function ScheduleModal({
   const [timing, setTiming] = useState(() => ({ ...initialTiming(defaultLocalDateTime()), limited: true }))
   const [refresh, setRefresh] = useState(true)
   const [source, setSource] = useState<Source>({
-    mode: 'all', ids: [], album: '', tag: '', favorites: false,
+    mode: preselectedAlbum ? 'immich' : 'all', ids: [], album: preselectedAlbum?.immich_album_id ?? '',
+    tag: '', favorites: false,
   })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')

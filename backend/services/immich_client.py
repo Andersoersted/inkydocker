@@ -36,12 +36,27 @@ def normalize_immich_api_url(server_url: str) -> str:
 
 
 def build_local_filename(asset_id: str, original_filename: str | None) -> str:
-    """Create a deterministic, collision-free local JPEG filename for an Immich asset."""
-    clean_id = "".join(ch for ch in (asset_id or "") if ch.isalnum())[:12] or "asset"
+    """Build a safe local filename using the full asset ID."""
+    clean_id = "".join(ch for ch in (asset_id or "") if ch.isalnum())[:128] or "asset"
     raw_name = secure_filename(original_filename or "photo")
     stem = os.path.splitext(raw_name)[0] if raw_name else "photo"
     stem = stem[:80] or "photo"
     return f"immich_{clean_id}_{stem}.jpg"
+
+
+def save_original(content: bytes, dest_path: str) -> tuple[str, int, int]:
+    """Validate the download, keeping its exact bytes and upright crop dimensions."""
+    with Image.open(BytesIO(content)) as source:
+        source.load()
+        width, height = auto_orient_image(source).size
+        extension = {
+            "JPEG": "jpg", "PNG": "png", "WEBP": "webp", "GIF": "gif",
+            "HEIF": "heic", "AVIF": "avif", "TIFF": "tif", "BMP": "bmp",
+        }.get(source.format, "bin")
+    filename = os.path.splitext(dest_path)[0] + "." + extension
+    with open(filename, "wb") as file:
+        file.write(content)
+    return filename, width, height
 
 
 def save_image_bytes_as_jpeg(content: bytes, dest_path: str) -> tuple[int, int]:
@@ -294,6 +309,7 @@ class ImmichClient:
                 {
                     "id": asset_id,
                     "original_filename": asset.get("originalFileName") or f"{asset_id}.jpg",
+                    "checksum": asset.get("checksum"),
                     "file_created_at": asset.get("fileCreatedAt") or asset.get("localDateTime"),
                     "type": asset_type,
                 }

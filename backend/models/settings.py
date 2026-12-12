@@ -43,7 +43,7 @@ class AppSettings(db.Model):
     immich_download_quality: Mapped[str] = mapped_column(
         String(20), nullable=False, default="original"
     )
-    immich_sync_interval_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
+    immich_sync_interval_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
 
     @classmethod
     def get_singleton(cls) -> AppSettings:
@@ -74,6 +74,6 @@ class AppSettings(db.Model):
             "immich_sync_interval_minutes": (
                 self.immich_sync_interval_minutes
                 if self.immich_sync_interval_minutes is not None
-                else 60
+                else 15
             ),
         }

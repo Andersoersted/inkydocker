@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { api, type ContentItem } from '../api/client'
+import { albumLabel, useImmichAlbums } from './ImmichAlbums'
+import type { ContentItem } from '../api/client'
 
 export interface Source {
   mode: 'all' | 'picked' | 'immich'
@@ -16,12 +16,7 @@ export function PhotoSource({ photos, source, onChange }: {
   onChange: (source: Source) => void
 }) {
   const [search, setSearch] = useState('')
-  const albums = useQuery({
-    queryKey: ['immich-subscriptions'],
-    queryFn: () => api.listImmichSubscriptions().then(r => r.subscriptions.filter(s => s.enabled)),
-    enabled: source.mode === 'immich',
-    staleTime: 0,
-  })
+  const albums = useImmichAlbums(source.mode === 'immich')
   const update = (patch: Partial<Source>) => onChange({ ...source, ...patch })
   const matches = photos.filter(photo =>
     [photo.title, ...photo.tags].join(' ').toLowerCase().includes(search.trim().toLowerCase()),
@@ -66,11 +61,11 @@ export function PhotoSource({ photos, source, onChange }: {
             className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm">
             <option value="">Select a subscribed album</option>
             {albums.data?.map(sub => (
-              <option key={sub.id} value={sub.immich_album_id}>{sub.name} ({sub.asset_count} photos)</option>
+              <option key={sub.id} value={sub.immich_album_id}>{albumLabel(sub, albums.data ?? [])} ({sub.asset_count} {sub.asset_count === 1 ? 'photo' : 'photos'})</option>
             ))}
           </select>
           <p className="text-xs text-stone-600">{albums.isError ? 'Could not load albums.' : albums.data?.length
-            ? 'Album changes appear after the next sync.'
+            ? 'Added and removed photos update the rotation after each sync.'
             : 'Subscribe to an album in Settings → Immich Album Sync.'}</p>
         </>
       )}

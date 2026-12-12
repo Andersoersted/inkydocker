@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Calendar, Image as ImageIcon, Monitor, Settings } from 'lucide-react'
-import { api, type ContentItem } from './api/client'
+import { api, type ContentItem, type LocalAlbum } from './api/client'
 import { AddContentModal } from './components/AddContentModal'
 import { CropStudioModal } from './components/CropStudioModal'
 import { ScheduleModal } from './components/ScheduleModal'
@@ -19,7 +19,7 @@ export default function App() {
 
   const [showAddModal, setShowAddModal] = useState(false)
   const [cropItem, setCropItem] = useState<ContentItem | null>(null)
-  const [scheduleTarget, setScheduleTarget] = useState<ContentItem | null | undefined>(undefined)
+  const [scheduleTarget, setScheduleTarget] = useState<ContentItem | LocalAlbum | null | undefined>(undefined)
 
   const devicesQuery = useQuery({
     queryKey: ['devices'],
@@ -38,6 +38,7 @@ export default function App() {
       return [...photos.values()]
     },
     refetchInterval: page === 'library' ? 60_000 : false,
+    enabled: page === 'library' || scheduleTarget !== undefined,
   })
   const { data: aiStatus } = useQuery({
     queryKey: ['ai-status'],
@@ -67,6 +68,7 @@ export default function App() {
   const activeDeviceId = selectedDeviceId ?? devices[0]?.id ?? null
 
   function invalidateAll() {
+    queryClient.invalidateQueries({ queryKey: ['immich-subscriptions'] })
     queryClient.invalidateQueries({ queryKey: ['ai-status'] })
     queryClient.invalidateQueries({ queryKey: ['devices'] })
     queryClient.invalidateQueries({ queryKey: ['content'] })
@@ -125,6 +127,7 @@ export default function App() {
             onSelectDevice={setSelectedDeviceId}
             onOpenAdd={() => setShowAddModal(true)}
             onOpenCrop={(item) => setCropItem(item)}
+            onRotateAlbum={setScheduleTarget}
             onGoToDisplays={() => setPage('displays')}
             onRefreshAll={invalidateAll}
           />
@@ -168,10 +171,14 @@ export default function App() {
         <ScheduleModal
           devices={devices}
           items={items}
-          preselectedItem={scheduleTarget}
+          preselectedItem={scheduleTarget && 'kind' in scheduleTarget ? scheduleTarget : null}
+          preselectedAlbum={scheduleTarget && 'immich_album_id' in scheduleTarget ? scheduleTarget : undefined}
           preselectedDeviceId={activeDeviceId}
           onClose={() => setScheduleTarget(undefined)}
-          onCreated={invalidateAll}
+          onCreated={() => {
+            invalidateAll()
+            if (scheduleTarget && 'immich_album_id' in scheduleTarget) setPage('schedule')
+          }}
         />
       )}
     </div>

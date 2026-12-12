@@ -5,7 +5,7 @@ from __future__ import annotations
 from flask import Blueprint, Response, jsonify, request
 
 from backend.extensions import db
-from backend.models import ImmichAlbum
+from backend.models import ImmichAlbum, ImmichAsset
 from backend.services.immich_client import ImmichClientError
 from backend.services.immich_sync import (
     get_immich_client,
@@ -70,8 +70,17 @@ def list_immich_albums():
 
 @immich_bp.route("/subscriptions", methods=["GET"])
 def list_subscriptions():
-    subs = db.session.scalars(db.select(ImmichAlbum).order_by(ImmichAlbum.name.asc())).all()
-    return jsonify({"subscriptions": [s.to_dict() for s in subs]}), 200
+    # Local membership stays available offline, including empty and same-name
+    # albums. Use one query for all links instead of loading each photo.
+    subs = db.session.scalars(db.select(ImmichAlbum).order_by(ImmichAlbum.name, ImmichAlbum.id))
+    albums = {sub.id: {**sub.to_dict(), "content_ids": []} for sub in subs}
+    for album_id, content_id in db.session.execute(
+        db.select(ImmichAsset.album_id, ImmichAsset.content_id).order_by(ImmichAsset.content_id)
+    ):
+        albums[album_id]["content_ids"].append(content_id)
+    for album in albums.values():
+        album["asset_count"] = len(album["content_ids"])
+    return jsonify({"subscriptions": list(albums.values())}), 200
 
 
 @immich_bp.route("/subscriptions", methods=["POST"])

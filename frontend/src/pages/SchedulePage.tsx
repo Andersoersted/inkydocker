@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { blockSummary, initialTiming, BlockTiming, timingPayload, type Timing } from '../components/BlockTiming'
 import { api, type ScheduleRule } from '../api/client'
+import { albumLabel, useImmichAlbums } from '../components/ImmichAlbums'
 
 interface SchedulePageProps {
   schedules: ScheduleRule[]
@@ -46,6 +47,11 @@ function ruleBadge(rule: ScheduleRule): string {
 }
 
 export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePageProps) {
+  const { data: albums } = useImmichAlbums(schedules.some(rule => !!rule.immich_album_id))
+  const albumSources = new Map(albums?.map(album => [
+    album.immich_album_id,
+    `${albumLabel(album, albums)} · ${album.asset_count} ${album.asset_count === 1 ? 'photo' : 'photos'}`,
+  ]))
   const [display, setDisplay] = useState('')
   const displays = new Map(schedules.map(rule => [String(rule.device_id), rule.device_name]))
   const visible = displays.has(display) ? schedules.filter(r => String(r.device_id) === display) : schedules
@@ -62,8 +68,8 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
   async function handleRunNow(rule: ScheduleRule) {
     setBusyId(rule.id)
     try {
-      await api.runSchedule(rule.id)
-      showToast(`Executed "${rule.name}"`)
+      const result = await api.runSchedule(rule.id)
+      showToast(result.status === 'waiting' ? result.message : `Executed "${rule.name}"`)
       onChanged()
     } catch (e) {
       showToast(`Error: ${(e as Error).message}`)
@@ -247,7 +253,7 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
                 rule.enabled ? 'border-stone-200' : 'border-stone-200 opacity-60'
               }`}
             >
-              <div className="flex items-center gap-4">
+              <div className="flex min-w-0 items-center gap-4">
                 <div className="relative h-14 w-20 shrink-0 overflow-hidden rounded-xl border border-stone-200 bg-stone-100">
                   {rule.content_thumbnail ? (
                     <img
@@ -265,7 +271,7 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
                     style={{ backgroundColor: rule.device_color }}
                   />
                 </div>
-                <div>
+                <div className="min-w-0 break-words">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-sm font-semibold text-stone-900">{rule.name}</h3>
                     <span className="inline-flex items-center gap-1 rounded-lg bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-700">
@@ -273,13 +279,19 @@ export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePagePr
                     </span>
                     <span className="text-xs text-stone-500">→ {rule.device_name}</span>
                   </div>
+                  {rule.immich_album_id && albums && (
+                    <p className="mt-1 text-xs text-stone-600">
+                      Immich · {albumSources.get(rule.immich_album_id) ?? 'Subscription inactive'}
+                      {rule.playlist_favorites_only && ' · Favorites only'}
+                    </p>
+                  )}
                   {rule.time_block && <p className="mt-1 text-xs text-stone-700">{blockSummary(rule)}</p>}
                   <p className="mt-1 text-xs text-stone-500">
                     Next run: <strong className="text-stone-700">{formatDateTime(rule.next_run_at)}</strong>
                     {rule.last_status && (
                       <span
                         className={`ml-3 ${
-                          rule.last_status === 'success' ? 'text-emerald-600' : 'text-red-600'
+                          rule.last_status === 'success' ? 'text-emerald-600' : rule.last_status === 'waiting' ? 'text-stone-600' : 'text-red-600'
                         }`}
                       >
                         Last: {rule.last_status} {rule.last_message ? `(${rule.last_message})` : ''}

@@ -5,13 +5,16 @@ from __future__ import annotations
 import logging
 import os
 from datetime import timedelta, timezone
+from functools import wraps
+from tempfile import TemporaryDirectory
+from threading import RLock
 from typing import Any
 
 from flask import current_app
 from sqlalchemy import func
 
 from backend.extensions import db
-from backend.models import AppSettings, ContentItem, ImmichAlbum, ImmichAsset
+from backend.models import AppSettings, ContentItem, ImmichAlbum, ImmichAsset, PiLink, ScheduleRule, SendHistory
 from backend.services.ai_tagger import tagging_queue
 from backend.services.image_processing import create_thumbnail
 from backend.services.immich_client import (
@@ -19,6 +22,7 @@ from backend.services.immich_client import (
     ImmichClientError,
     build_local_filename,
     save_image_bytes_as_jpeg,
+    save_original,
 )
 from backend.services.path_helpers import safe_file_path, thumb_path_for
 from backend.services.time_helpers import utcnow
@@ -48,7 +52,7 @@ def get_immich_settings() -> tuple[str, str, str, int]:
     interval = (
         settings.immich_sync_interval_minutes
         if settings.immich_sync_interval_minutes is not None
-        else 60
+        else 15
     )
     return url, api_key, quality, interval
 
@@ -101,6 +105,33 @@ def _delete_content_if_unused(content_id: int) -> None:
     db.session.delete(item)
 
 
+# Gunicorn runs one worker with multiple request threads plus the scheduler.
+# Serialize membership changes so two overlapping syncs cannot apply out of order.
+_sync_lock = RLock()
+
+
+def _serialized(operation):
+    @wraps(operation)
+    def run(*args, **kwargs):
+        with _sync_lock:
+            return operation(*args, **kwargs)
+    return run
+
+
+def _cancel_removed_frames(album_id: str, retained: set[int]) -> None:
+    """An offline managed Pi must not receive a removed photo when it reconnects."""
+    pending = db.session.execute(
+        db.select(PiLink, SendHistory).join(SendHistory, PiLink.history_id == SendHistory.id)
+        .where(SendHistory.immich_album_id == album_id)
+    )
+    for link, record in pending:
+        if record.content_id not in retained:
+            record.status = "superseded"
+            record.message = "Photo left the subscribed album before delivery"
+            link.frame_id = link.frame = link.history_id = None
+
+
+@_serialized
 def sync_immich_album(
     album: ImmichAlbum,
     *,
@@ -127,109 +158,113 @@ def _sync_album_contents(
     _, _, quality, _ = get_immich_settings()
     album_name = album_data.get("album_name") or album.name or "Untitled Album"
     old_tag = album.tag_name
-    album.name = album_name
-    album.tag_name = make_album_tag(album_name)
-    remote_assets: list[dict[str, Any]] = album_data["assets"]
-
+    remote_assets = album_data["assets"]
     media_folder = current_app.config["MEDIA_FOLDER"]
     thumb_folder = current_app.config["THUMBNAIL_FOLDER"]
-    os.makedirs(media_folder, exist_ok=True)
     settings = AppSettings.get_singleton()
     auto_tag = bool(current_app.config.get("AUTO_TAG_ON_UPLOAD", True)) and bool(settings.ai_enabled)
+    links = {link.immich_asset_id: link for link in album.assets}
 
-    imported = 0
-    skipped = 0
+    # Include retained copies and links created before source IDs were stored
+    # directly on library items. A photo shared across albums has one local file.
+    ids = [asset["id"] for asset in remote_assets]
+    copies = {}
+    for start in range(0, len(ids), 500):
+        batch = ids[start:start + 500]
+        copies.update(db.session.execute(
+            db.select(ImmichAsset.immich_asset_id, ContentItem)
+            .join(ContentItem).where(ImmichAsset.immich_asset_id.in_(batch))
+        ).all())
+        copies.update(db.session.execute(
+            db.select(ContentItem.immich_asset_id, ContentItem)
+            .where(ContentItem.immich_asset_id.in_(batch))
+        ).all())
+
+    imported = skipped = 0
     errors: list[str] = []
     newly_created_ids: list[int] = []
-
-    for asset in remote_assets:
-        asset_id = asset["id"]
-        orig_name = asset.get("original_filename") or f"{asset_id}.jpg"
-
-        existing_link = db.session.scalars(
-            db.select(ImmichAsset).filter_by(immich_asset_id=asset_id, album_id=album.id)
-        ).first()
-        if existing_link and existing_link.content:
-            existing_path = safe_file_path(media_folder, existing_link.content.filename)
-            if existing_path and os.path.exists(existing_path):
-                existing_link.content.tags = _merge_tag(existing_link.content.tags, album.tag_name)
-                skipped += 1
-                continue
-
-        # Reuse an already-imported ContentItem if this Immich asset belongs to another subscribed album
-        shared_link = db.session.scalars(
-            db.select(ImmichAsset).filter_by(immich_asset_id=asset_id)
-        ).first()
-        content_item: ContentItem | None = None
-        if shared_link and shared_link.content:
-            shared_path = safe_file_path(media_folder, shared_link.content.filename)
-            if shared_path and os.path.exists(shared_path):
-                content_item = shared_link.content
-                content_item.tags = _merge_tag(content_item.tags, album.tag_name)
-
-        if content_item is None:
-            filename = build_local_filename(asset_id, orig_name)
-            dest_path = safe_file_path(media_folder, filename)
-            if not dest_path:
-                errors.append(f"Unsafe filename for {orig_name}")
+    replaced_files = []
+    # Stage downloads without holding a SQLite write lock across network calls.
+    with (
+        TemporaryDirectory(dir=media_folder, prefix=".sync-") as staging,
+        TemporaryDirectory(dir=thumb_folder, prefix=".sync-") as thumbs,
+    ):
+        prepared = []
+        for asset in remote_assets:
+            asset_id = asset["id"]
+            original = asset.get("original_filename") or f"{asset_id}.jpg"
+            checksum = asset.get("checksum")
+            item = copies.get(asset_id)
+            local = safe_file_path(media_folder, item.filename) if item else None
+            if (local and os.path.isfile(local) and item.immich_quality in (quality, "original")
+                    and (not checksum or checksum == item.immich_checksum)):
+                prepared.append((asset, item, None))
                 continue
 
             try:
-                raw_bytes, _ = immich.download_asset_bytes(asset_id, quality=quality)
-                width, height = save_image_bytes_as_jpeg(raw_bytes, dest_path)
-                create_thumbnail(dest_path, thumb_path_for(thumb_folder, filename))
-            except ImmichClientError as exc:
-                logger.error("Failed downloading Immich asset %s: %s", asset_id, exc)
-                errors.append(f"{orig_name}: {exc}")
-                continue
+                raw, _ = immich.download_asset_bytes(asset_id, quality=quality)
+                path = os.path.join(staging, build_local_filename(asset_id, original))
+                if quality == "original":
+                    path, width, height = save_original(raw, path)
+                else:
+                    width, height = save_image_bytes_as_jpeg(raw, path)
+                thumbnail = create_thumbnail(path, thumb_path_for(thumbs, os.path.basename(path)))
+                prepared.append((asset, item, (path, thumbnail, width, height)))
             except Exception as exc:
-                logger.error("Failed processing Immich asset %s: %s", asset_id, exc)
-                errors.append(f"{orig_name}: {exc}")
-                continue
+                logger.error("Could not copy Immich asset %s: %s", asset_id, exc)
+                errors.append(f"{original}: {exc}")
 
-            title = os.path.splitext(orig_name)[0].replace("_", " ").replace("-", " ").strip() or filename
-            existing_by_fname = db.session.scalars(
-                db.select(ContentItem).filter_by(filename=filename)
-            ).first()
-            if existing_by_fname:
-                content_item = existing_by_fname
-                content_item.width = width
-                content_item.height = height
-                content_item.file_size = os.path.getsize(dest_path)
-                content_item.tags = _merge_tag(content_item.tags, album.tag_name)
+        if album_name != album.name:
+            # Follow renames for automatically named schedules, keeping custom labels.
+            db.session.execute(db.update(ScheduleRule).where(
+                ScheduleRule.immich_album_id == album.immich_album_id,
+                ScheduleRule.name == f"{album.name} rotation",
+            ).values(name=f"{album_name} rotation"))
+        album.name = album_name
+        album.tag_name = make_album_tag(album_name)
+        for asset, item, download in prepared:
+            asset_id = asset["id"]
+            original = asset.get("original_filename") or f"{asset_id}.jpg"
+            if download:
+                path, thumbnail, width, height = download
+                filename = os.path.basename(path)
+                dest = os.path.join(media_folder, filename)
+                os.replace(path, dest)
+                os.replace(thumbnail, thumb_path_for(thumb_folder, filename))
+                if item is None:
+                    title = os.path.splitext(original)[0].replace("_", " ").replace("-", " ").strip()
+                    item = ContentItem(kind="photo", title=(title or filename)[:250], filename=filename)
+                    db.session.add(item)
+                    db.session.flush()
+                    newly_created_ids.append(item.id)
+                elif item.filename != filename:
+                    replaced_files.append((item.filename, filename))
+                item.filename = filename
+                item.width, item.height = width, height
+                item.file_size = os.path.getsize(dest)
+                item.immich_asset_id = asset_id
+                item.immich_quality = quality
+                item.immich_checksum = asset.get("checksum")
+            item.tags = _merge_tag(item.tags, album.tag_name)
+            if asset_id in links:
+                links[asset_id].original_filename = original
+                skipped += 1
             else:
-                content_item = ContentItem(
-                    kind="photo",
-                    title=title[:250],
-                    filename=filename,
-                    tags=album.tag_name,
-                    width=width,
-                    height=height,
-                    file_size=os.path.getsize(dest_path),
-                )
-                db.session.add(content_item)
-                db.session.flush()
-                newly_created_ids.append(content_item.id)
-
-        if existing_link:
-            existing_link.content_id = content_item.id
-            existing_link.original_filename = orig_name
-        else:
-            db.session.add(
-                ImmichAsset(
-                    immich_asset_id=asset_id,
-                    album_id=album.id,
-                    content_id=content_item.id,
-                    original_filename=orig_name,
-                )
-            )
-        imported += 1
+                db.session.add(ImmichAsset(
+                    immich_asset_id=asset_id, album_id=album.id, content_id=item.id,
+                    original_filename=original,
+                ))
+                imported += 1
 
     # Keep the previous photos until all replacement downloads have succeeded.
     # Local cleanup never changes the source album.
     removed = 0
     remote_ids = {a["id"] for a in remote_assets}
     album_links = db.session.scalars(db.select(ImmichAsset).filter_by(album_id=album.id)).all()
+    if not errors:
+        _cancel_removed_frames(album.immich_album_id, {
+            link.content_id for link in album_links if link.immich_asset_id in remote_ids
+        })
     for link in album_links:
         detached = not errors and link.immich_asset_id not in remote_ids
         if not detached and album.tag_name == old_tag:
@@ -262,6 +297,18 @@ def _sync_album_contents(
     )
     db.session.commit()
 
+    for old, new in replaced_files:
+        # A format change may keep the same thumbnail stem.
+        paths = [safe_file_path(media_folder, old)]
+        if os.path.splitext(old)[0] != os.path.splitext(new)[0]:
+            paths.append(thumb_path_for(thumb_folder, old))
+        for path in paths:
+            if path and os.path.isfile(path):
+                try:
+                    os.remove(path)
+                except OSError as exc:
+                    logger.warning("Could not remove replaced copy: %s", exc)
+
     if auto_tag:
         for cid in newly_created_ids:
             tagging_queue.enqueue(cid)
@@ -275,6 +322,7 @@ def _sync_album_contents(
     }
 
 
+@_serialized
 def subscribe_and_sync_album(
     immich_album_id: str,
     *,
@@ -319,11 +367,13 @@ def subscribe_and_sync_album(
     }
 
 
+@_serialized
 def unsubscribe_album(album: ImmichAlbum, *, delete_photos: bool = False) -> None:
     """Unsubscribe from an Immich album, optionally removing photos exclusive to it."""
     links = db.session.scalars(db.select(ImmichAsset).filter_by(album_id=album.id)).all()
     items = [link.content for link in links if link.content]
     old_tag = album.tag_name
+    _cancel_removed_frames(album.immich_album_id, set())
     db.session.delete(album)
     db.session.flush()
     for item in items:

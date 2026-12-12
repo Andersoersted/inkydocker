@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from backend.extensions import db
-from backend.models import ContentItem, Device, ImmichAlbum, ImmichAsset, ScheduleRule
+from backend.models import ContentItem, Device, ImmichAlbum, ImmichAsset, ScheduleRule, SendHistory
 from backend.services import managed_pi
 from backend.services.device_client import (
     DeviceCommunicationError,
@@ -36,6 +36,11 @@ def _pick_next_playlist_item(rule: ScheduleRule) -> ContentItem | None:
             ImmichAlbum.immich_album_id == rule.immich_album_id,
             ImmichAlbum.enabled.is_(True),
         )
+        # Continue from the last ID even if that photo left the album. Only
+        # load the next photo, wrapping around after the highest remaining ID.
+        if rule.last_playlist_content_id is not None:
+            stmt = stmt.order_by(ContentItem.id <= rule.last_playlist_content_id)
+        return db.session.scalar(stmt.order_by(ContentItem.id).limit(1))
     elif tag.startswith("immich:"):
         # Older photo rotations referenced the album by name.
         stmt = stmt.join(ImmichAsset).join(ImmichAlbum).where(
@@ -87,6 +92,33 @@ def _advance_rule(rule: ScheduleRule, now: datetime) -> None:
         base = upcoming
 
 
+def _wait_for_album(rule: ScheduleRule, device: Device, now: datetime) -> dict:
+    """Wait for a refill. Only blank a confirmed empty album's own last frame."""
+    album = db.session.scalar(db.select(ImmichAlbum).filter_by(
+        immich_album_id=rule.immich_album_id, enabled=True
+    ))
+    message = "Waiting for photos in the subscribed album" if album else "Album subscription inactive"
+    if album and album.last_sync_status == "success" and album.asset_count == 0:
+        last = db.session.scalar(db.select(SendHistory).filter_by(
+            device_id=device.id, status="success"
+        ).order_by(SendHistory.id.desc()).limit(1))
+        if (last and last.immich_album_id == album.immich_album_id
+                and not (device.pi_link and device.pi_link.frame_id)):
+            if device.pi_link:
+                managed_pi.action(device, "clear")
+            else:
+                trigger_node_action(device.address, action="clear", api_token=device.api_token)
+                device.last_sent_content_id = None
+                db.session.add(SendHistory(device_id=device.id, status="success", message="Album is empty"))
+            message = "Album empty. Waiting for new photos."
+    rule.last_status = "waiting"
+    rule.last_message = message
+    rule.last_run_at = now.isoformat()
+    _advance_rule(rule, now)
+    db.session.commit()
+    return {"status": "waiting", "message": message}
+
+
 def execute_schedule_rule(rule: ScheduleRule) -> dict:
     """Execute a single ScheduleRule and advance its next_run_at timestamp."""
     device = db.session.get(Device, rule.device_id)
@@ -98,7 +130,7 @@ def execute_schedule_rule(rule: ScheduleRule) -> dict:
 
     if rule.rule_type == "playlist":
         item = _pick_next_playlist_item(rule)
-        if not item:
+        if not item and not rule.immich_album_id:
             rule.last_status = "error"
             rule.last_message = "No matching photos found for playlist"
             rule.last_run_at = now_local().isoformat()
@@ -114,7 +146,10 @@ def execute_schedule_rule(rule: ScheduleRule) -> dict:
 
     now = now_local()
     try:
-        send_content_to_device(item, device, refresh_if_dynamic=rule.refresh_before_send)
+        if not item:
+            return _wait_for_album(rule, device, now)
+        source = {"immich_album_id": rule.immich_album_id} if rule.immich_album_id else {}
+        send_content_to_device(item, device, refresh_if_dynamic=rule.refresh_before_send, **source)
         rule.last_run_at = now.isoformat()
         rule.last_status = "success"
         rule.last_message = f"Queued {item.title}" if device.pi_link else f"Sent {item.title}"
@@ -295,7 +330,7 @@ class SchedulerManager:
         self.scheduler.add_job(
             sync_due_immich_albums,
             "interval",
-            minutes=5,
+            minutes=1,
             args=[app],
             id="sync_due_immich_albums",
             replace_existing=True,

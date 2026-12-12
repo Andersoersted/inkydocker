@@ -193,6 +193,9 @@ def test_immich_v3_subscribe_and_resync_preserves_photos_on_partial_results(clie
 @pytest.mark.parametrize("assets", [
     {"items": [{"id": "one", "type": "IMAGE"}], "nextPage": "1"},
     {"items": [{"id": "one", "type": "IMAGE"}] * 2, "nextPage": None},
+    {"items": [{"id": "one"}, {"id": "two", "type": None}], "nextPage": None},
+    {"items": [{"id": "one"}, {"id": "two"}], "count": 3, "nextPage": None},
+    {"items": [{"id": "one"}, {"id": "two"}], "nextCursor": "more", "nextPage": None},
     {"items": [], "nextPage": "2"},
     {"items": [{"id": "one", "type": "IMAGE"}, {}], "nextPage": None},
     {"items": None, "nextPage": None},
@@ -219,6 +222,63 @@ def test_immich_v3_search_needs_asset_read(monkeypatch):
     with pytest.raises(ImmichClientError, match="asset.read") as exc:
         ImmichClient("http://immich", "key").get_album("a1")
     assert exc.value.status_code == 403
+
+
+def test_immich_client_blocks_remote_changes_before_network(monkeypatch):
+    def unexpected_request(*args, **kwargs):
+        pytest.fail("A write request reached the Immich transport")
+
+    monkeypatch.setattr(httpx.Client, "request", unexpected_request)
+    remote = ImmichClient("http://immich", "key")
+    for method in ("DELETE", "PATCH", "PUT", "POST"):
+        for path in ("/assets", "/albums/a1", "/albums/a1/assets"):
+            with pytest.raises(ImmichClientError, match="only reads"):
+                remote._request(method, path)
+
+
+def test_local_cleanup_is_opt_in_and_waits_for_success(client, app, monkeypatch):
+    from pathlib import Path
+
+    def photo(name):
+        return {"id": name, "original_filename": name + ".jpg", "type": "IMAGE"}
+
+    albums = {
+        "first": {"album_name": "First", "assets": [photo("kept"), photo("old"), photo("shared")]},
+        "second": {"album_name": "Second", "assets": [photo("shared")]},
+    }
+    remote = FakeImmichClient(albums)
+    monkeypatch.setattr("backend.services.immich_sync.get_immich_client", lambda **kw: remote)
+    endpoint = "/api/v1/immich/subscriptions"
+    first = client.post(endpoint, json={"immich_album_id": "first"}).json["subscription"]
+    assert first["remove_deleted"] is False
+    assert client.post(endpoint, json={"immich_album_id": "second"}).status_code == 200
+    url = f"{endpoint}/{first['id']}"
+    with app.app_context():
+        files = {i.title: Path(app.config["MEDIA_FOLDER"]) / i.filename for i in ContentItem.query.all()}
+        assert set(files) == {"kept", "old", "shared"}
+
+    # Default behavior removes membership only. A string must never enable deletion.
+    assert client.patch(url, json={"remove_deleted": "false"}).status_code == 400
+    albums["first"]["assets"] = [photo("old"), photo("shared")]
+    assert client.post(url + "/sync").json["removed"] == 1
+    assert files["kept"].is_file()
+    assert client.patch(url, json={"remove_deleted": True}).status_code == 200
+
+    # A failed download leaves previous local photos available for rotation until retry.
+    albums["first"]["assets"] = [photo("replacement")]
+    with monkeypatch.context() as patch:
+        patch.setattr(remote, "download_asset_bytes", lambda *a, **k: (b"", "image/jpeg"))
+        failed = client.post(url + "/sync").json
+        assert failed["errors"] and failed["removed"] == 0
+        assert all(p.is_file() for p in files.values())
+
+    result = client.post(url + "/sync").json
+    assert result["removed"] == 2 and result["imported"] == 1
+    assert not files["old"].exists()
+    assert files["shared"].is_file() and files["kept"].is_file()
+    with app.app_context():
+        assert {i.title for i in ContentItem.query.all()} == {"kept", "shared", "replacement"}
+        assert {a.immich_asset_id for a in ImmichAsset.query.all()} == {"shared", "replacement"}
 
 
 def test_settings_immich_config_preserves_key(client, app):

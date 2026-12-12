@@ -22,6 +22,10 @@ class ContentItem(db.Model):
     kind: Mapped[str] = mapped_column(String(32), nullable=False, default="photo")
     title: Mapped[str] = mapped_column(String(256), nullable=False)
     filename: Mapped[str] = mapped_column(String(256), unique=True, nullable=False)
+    # Keep the source identity even when a retained copy leaves its last album.
+    immich_asset_id: Mapped[Optional[str]] = mapped_column(String(128))
+    immich_quality: Mapped[Optional[str]] = mapped_column(String(20))
+    immich_checksum: Mapped[Optional[str]] = mapped_column(String(128))
 
     # Webpage fields
     source_url: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
@@ -83,7 +87,7 @@ class ContentItem(db.Model):
             "width": self.width,
             "height": self.height,
             "file_size": self.file_size,
-            "media_url": f"/media/{self.filename}?v={ts}",
+            "media_url": f"/media/{self.filename}?v={ts}" + ("&view=1" if self.immich_asset_id else ""),
             "thumbnail_url": f"/thumbnails/{self.filename}?v={ts}",
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
@@ -138,6 +142,7 @@ class SendHistory(db.Model):
     __tablename__ = "send_history"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    immich_album_id: Mapped[Optional[str]] = mapped_column(String(128))
     content_id: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey("content_items.id", ondelete="SET NULL"), nullable=True
     )

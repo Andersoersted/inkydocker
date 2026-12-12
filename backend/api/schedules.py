@@ -215,7 +215,7 @@ def run_schedule_now(schedule_id: int):
     if not rule:
         return jsonify({"error": "Schedule not found"}), 404
     result = execute_schedule_rule(rule)
-    status_code = 200 if result["status"] == "success" else 502
+    status_code = 200 if result["status"] in ("success", "waiting") else 502
     return jsonify({**result, "schedule": rule.to_dict()}), status_code
 
 

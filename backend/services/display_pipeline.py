@@ -90,6 +90,8 @@ def send_content_to_device(
     item: ContentItem,
     device: Device,
     refresh_if_dynamic: bool = False,
+    *,
+    immich_album_id: str | None = None,
 ) -> SendHistory:
     """Optionally refresh dynamic content, crop/rotate for device, send, and record history."""
     if refresh_if_dynamic and item.kind in ("webpage", "widget"):
@@ -119,7 +121,7 @@ def send_content_to_device(
     image_bytes = image_to_jpeg_bytes(final_img, quality=95)
 
     if device.pi_link:
-        return queue_frame(device, image_bytes, item.title, item.id)
+        return queue_frame(device, image_bytes, item.title, item.id, immich_album_id=immich_album_id)
 
     try:
         send_kwargs: dict = {"extra_data": {"source": item.kind, "title": item.title}}
@@ -128,7 +130,7 @@ def send_content_to_device(
         send_image_to_device(
             device.address,
             image_bytes,
-            item.filename,
+            os.path.splitext(item.filename)[0] + ".jpg" if item.immich_asset_id else item.filename,
             **send_kwargs,
         )
     except DeviceCommunicationError as exc:
@@ -151,6 +153,7 @@ def send_content_to_device(
     history = SendHistory(
         content_id=item.id,
         device_id=device.id,
+        immich_album_id=immich_album_id,
         status="success",
         message=f"Sent {item.title} to {device.friendly_name}",
     )

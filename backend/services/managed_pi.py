@@ -17,14 +17,15 @@ def connected(device):
                 device.last_seen_at.replace(tzinfo=timezone.utc) > utcnow() - timedelta(minutes=2))
 
 
-def queue_frame(device, jpeg, title, content_id=None):
+def queue_frame(device, jpeg, title, content_id=None, *, immich_album_id=None):
     link = device.pi_link
     if link.history_id:
         previous = db.session.get(SendHistory, link.history_id)
         if previous:
             previous.status = "superseded"
             previous.message = "Replaced by a newer frame before confirmation"
-    record = SendHistory(content_id=content_id, device_id=device.id, status="queued", message=title[:500])
+    record = SendHistory(content_id=content_id, device_id=device.id, status="queued",
+                         message=title[:500], immich_album_id=immich_album_id)
     db.session.add(record)
     db.session.flush()
     link.history_id = record.id

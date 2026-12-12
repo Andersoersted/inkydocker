@@ -169,6 +169,10 @@ export interface ImmichSubscription {
   created_at: string | null
 }
 
+export interface LocalAlbum extends ImmichSubscription {
+  content_ids: number[]
+}
+
 export interface ImmichRemoteAlbum {
   id: string
   album_name: string
@@ -415,7 +419,7 @@ export const api = {
   deleteSchedule: (id: number) =>
     request<{ deleted: boolean }>(`/api/v1/schedules/${id}`, { method: 'DELETE' }),
   runSchedule: (id: number) =>
-    request<{ status: string; schedule: ScheduleRule }>(`/api/v1/schedules/${id}/run`, {
+    request<{ status: string; message: string; schedule: ScheduleRule }>(`/api/v1/schedules/${id}/run`, {
       method: 'POST',
     }),
   skipSchedule: (id: number) =>
@@ -445,7 +449,7 @@ export const api = {
     }),
   listImmichAlbums: () => request<{ albums: ImmichRemoteAlbum[] }>('/api/v1/immich/albums'),
   listImmichSubscriptions: () =>
-    request<{ subscriptions: ImmichSubscription[] }>('/api/v1/immich/subscriptions'),
+    request<{ subscriptions: LocalAlbum[] }>('/api/v1/immich/subscriptions'),
   subscribeImmichAlbum: (payload: {
     immich_album_id: string
     remove_deleted?: boolean

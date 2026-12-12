@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, List, Optional
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint
@@ -41,6 +41,9 @@ class ImmichAlbum(db.Model):
     )
 
     def to_dict(self) -> dict:
+        synced = self.last_synced_at
+        if synced and synced.tzinfo is None:
+            synced = synced.replace(tzinfo=timezone.utc)
         return {
             "id": self.id,
             "immich_album_id": self.immich_album_id,
@@ -49,7 +52,7 @@ class ImmichAlbum(db.Model):
             "enabled": bool(self.enabled),
             "remove_deleted": bool(self.remove_deleted),
             "asset_count": self.asset_count or 0,
-            "last_synced_at": self.last_synced_at.isoformat() if self.last_synced_at else None,
+            "last_synced_at": synced.isoformat() if synced else None,
             "last_sync_status": self.last_sync_status,
             "last_sync_message": self.last_sync_message,
             "created_at": self.created_at.isoformat() if self.created_at else None,
