@@ -13,7 +13,7 @@
     "lucide-react": "^1.0.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "react-easy-crop": "^5.2.0"
+    "react-easy-crop": "^6.2.5"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.0",
@@ -21,7 +21,7 @@
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^6.0.0",
     "tailwindcss": "^4.3.0",
-    "typescript": "~5.8.0",
+    "typescript": "~7.0.2",
     "vite": "^8.0.0"
   }
 }

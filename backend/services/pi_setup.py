@@ -6,9 +6,10 @@ import json
 from pathlib import Path
 import re
 import shlex
-import subprocess
 from urllib.parse import urlsplit
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from flask import Blueprint, abort, send_file
 
 LOCK = json.loads(Path(__file__).with_name("pi_release.json").read_text())
@@ -36,10 +37,12 @@ def verify_release():
         with (ASSETS / name).open("rb") as f:
             if hashlib.file_digest(f, "sha256").hexdigest() != expected:
                 raise RuntimeError(f"Incorrect packaged release file {name}")
-    subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-inkey", ASSETS / "release.pem",
-                    "-pubin", "-in", ASSETS / "manifest.json", "-sigfile", ASSETS / "manifest.sig"],
-                   check=True, stdout=subprocess.DEVNULL)
-    manifest = json.loads((ASSETS / "manifest.json").read_bytes())
+    key = load_pem_public_key((ASSETS / "release.pem").read_bytes())
+    if not isinstance(key, Ed25519PublicKey):
+        raise ValueError("Expected an Ed25519 release key")
+    signed = (ASSETS / "manifest.json").read_bytes()
+    key.verify((ASSETS / "manifest.sig").read_bytes(), signed)
+    manifest = json.loads(signed)
     for arch in ("armhf", "arm64"):
         if manifest["archives"][arch] != FILES[f"rpiinky-{arch}.tar.gz"]:
             raise RuntimeError("Archive not covered by the signed release")

@@ -27,6 +27,8 @@ docker compose up --build -d
 
 Open [the dashboard](http://localhost:5001). For access from a Pi, use a reachable HTTPS address. Set both `INKY_DASHBOARD_USER` and `INKY_DASHBOARD_PASSWORD` for the built-in login. Leaving both empty delegates protection to your proxy. On an isolated test LAN only, `INKY_ALLOW_HTTP=true` permits cleartext enrollment. HTTP disables remote maintenance.
 
+The image runs as UID and GID 65532 by default and supports fresh named volumes. Compose uses a read-only root filesystem, a temporary /tmp and writable `./data` and `./images` directories. For the bind mounts, Compose defaults to container UID and GID 0 with all Linux capabilities dropped. If the directories already belong to a different account, set `INKY_UID` and `INKY_GID` in `.env` to that owner. Keep both directories private.
+
 ### Install a Pi display
 
 Use Raspberry Pi Imager to write Raspberry Pi OS Lite Bookworm or Trixie. Choose 32-bit for a Zero W. Either build works on a Zero 2 W. Set Wi-Fi and SSH, then open **Displays → Add Display**. The wizard selects the correct signed package using the OS architecture. Follow the [illustrated setup guide](docs/PI_SETUP.md) for SSH, proxy settings and a first physical test.
@@ -106,6 +108,12 @@ python3 -m venv .venv
 ```
 
 Run `cargo test --locked --manifest-path gateway/Cargo.toml` and `cd frontend && npm ci && npm run build` for the gateway and UI. The [browser fixture](tests/browser/library.py) exercises a 5,000-photo library with simulated hardware. See the [release checks](docs/TESTING.md) for the architecture matrix and hardware tests.
+
+### Refresh runtime dependencies
+
+Docker installs only hash-verified Python wheels. Update `requirements.txt` or `requirements-ml.txt` and run `./lock-requirements.sh` with uv (tested with 0.13.15). The script checks that Python 3.14 on Linux amd64 and arm64 resolves the same base and CPU packages. The optional CUDA lock targets amd64. Review and commit all three locks together. Build both architectures and check the CPU and `INSTALL_AI=false` variants.
+
+Refresh the Dockerfile manifest digests and the SQLite archive checksum separately. Verify the archive against the [SQLite release checksums](https://www.sqlite.org/download.html) before updating the checksum and version assertion. The runtime has no shell or pip. Use `docker compose logs inkydocker` for diagnostics. Recheck native libraries bundled in wheels as well as the Python package versions. The [render benchmark](benchmarks/README.md) compares Pillow, libvips and Rust.
 
 ## Building a new Pi release
 

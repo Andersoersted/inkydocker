@@ -65,6 +65,7 @@ docs/
 LICENSE
 
 # Test files
+benchmarks/
 tests/
 test_*.py
 *_test.py

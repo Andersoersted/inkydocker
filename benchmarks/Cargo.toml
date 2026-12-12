@@ -1,0 +1,15 @@
+[package]
+name = "inky-render-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "inky-render-bench"
+path = "render.rs"
+
+[dependencies]
+cpu-time = "1.0"
+fast_image_resize = "6.2"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+jpeg-encoder = { version = "0.7", features = ["simd"] }

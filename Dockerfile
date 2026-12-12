@@ -1,54 +1,52 @@
 # syntax=docker/dockerfile:1
 
-ARG PYTHON_VERSION=3.14
-ARG NODE_VERSION=26
-ARG USE_GPU=false
-ARG INSTALL_AI=true
-
-# ===== STAGE 1: FRONTEND BUILD =====
-FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-slim AS frontend-builder
-
+# Manifest-list digests cover both ARM64 and amd64.
+FROM --platform=$BUILDPLATFORM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS frontend-builder
 WORKDIR /frontend
 COPY frontend/package*.json ./
-RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
+RUN npm ci --no-fund --no-audit
 COPY frontend/ ./
 RUN npm run build
 
-# ===== STAGE 2: PYTHON DEPENDENCIES =====
-FROM python:${PYTHON_VERSION}-slim AS python-builder
-
-ARG USE_GPU
-ARG INSTALL_AI
-
-ENV PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    gcc \
-    libffi-dev \
-    libssl-dev \
-    libjpeg-dev \
-    zlib1g-dev \
-    libpng-dev \
-    libfreetype6-dev \
-    libheif-dev \
-    && rm -rf /var/lib/apt/lists/*
-
+FROM python:3.14-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS python-builder
 WORKDIR /build
-COPY requirements.txt requirements-ml.txt ./
+# Copy only the interpreter, standard library and additional runtime libraries.
+# Preserve Debian's package metadata and licences in the final image for scans.
+RUN set -eu; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends fonts-dejavu-core libbz2-1.0 libffi8 liblzma5; \
+    mkdir -p /runtime/usr/local/bin /runtime/usr/local/lib /runtime/var/lib/dpkg/status.d; \
+    cp -a /usr/local/bin/python* /runtime/usr/local/bin/; \
+    cp -a /usr/local/lib/python3.14 /usr/local/lib/libpython*.so* /runtime/usr/local/lib/; \
+    cd /runtime/usr/local/lib/python3.14; \
+    rm -rf ensurepip site-packages idlelib tkinter turtledemo; \
+    rm -f lib-dynload/_curses* lib-dynload/_dbm.* lib-dynload/_gdbm.* lib-dynload/readline.* lib-dynload/_uuid.*; \
+    cd /; \
+    for pkg in fonts-dejavu-core libbz2-1.0 libffi8 liblzma5; do \
+      dpkg-query -s "$pkg" > "/runtime/var/lib/dpkg/status.d/$pkg"; \
+      dpkg-query -L "$pkg" | grep -E '/[^/]+\.so\.[0-9.]+$|/copyright$|/DejaVuSans(-Bold)?\.ttf$' \
+        | xargs -r cp -a --parents -t /runtime; \
+    done; \
+    mkdir -p /runtime/app/data/model_cache /runtime/app/images/thumbnails; \
+    chown -R 65532:65532 /runtime/app/data /runtime/app/images
 
-RUN pip install --upgrade pip && \
-    pip install -r requirements.txt
+ARG INSTALL_AI=true
+ARG USE_GPU=false
+ARG TARGETARCH
+COPY requirements-*.lock ./
+RUN set -eu; set -- -r requirements-base.lock; \
+    if [ "$INSTALL_AI" = true ]; then \
+      if [ "$USE_GPU" = true ]; then \
+        [ "$TARGETARCH" = amd64 ] || { echo "GPU wheels require amd64"; exit 1; }; \
+        set -- "$@" -r requirements-gpu.lock; \
+      else set -- "$@" -r requirements-cpu.lock; fi; \
+    fi; \
+    site=/runtime/usr/local/lib/python3.14/site-packages; \
+    python -m pip --disable-pip-version-check install --target "$site" --no-cache-dir \
+      --no-compile --only-binary=:all: --require-hashes "$@"; \
+    rm -rf "$site/bin"
 
-RUN if [ "$INSTALL_AI" = "true" ]; then \
-      if [ "$USE_GPU" = "true" ]; then \
-        sed -i 's/^onnxruntime/onnxruntime-gpu[cuda,cudnn]/' requirements-ml.txt; \
-      fi && pip install -r requirements-ml.txt; \
-    fi
-
-# ===== STAGE 3: DEVICE GATEWAY =====
-FROM --platform=$BUILDPLATFORM rust:1.100-slim AS gateway-builder
+FROM --platform=$BUILDPLATFORM rust:1.100-slim@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS compiler
 ARG TARGETARCH
 ARG BUILDARCH
 RUN if [ "$BUILDARCH" != "$TARGETARCH" ]; then \
@@ -61,6 +59,17 @@ RUN if [ "$BUILDARCH" != "$TARGETARCH" ]; then \
         "gcc-$arch-linux-gnu" "libc6-dev-$TARGETARCH-cross" && \
       rustup target add "$target-unknown-linux-gnu"; \
     fi
+
+# Use SQLite's verified upstream amalgamation for Python's sqlite3 extension.
+FROM compiler AS sqlite-builder
+ADD --checksum=sha256:1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8 https://www.sqlite.org/2026/sqlite-autoconf-3550000.tar.gz /tmp/sqlite.tar.gz
+RUN set -eu; tar -xzf /tmp/sqlite.tar.gz --strip-components=1 sqlite-autoconf-3550000/sqlite3.c; \
+    case "$TARGETARCH" in arm64) cc=aarch64-linux-gnu-gcc ;; amd64) cc=x86_64-linux-gnu-gcc ;; esac; \
+    "$cc" -O2 -fPIC -shared -Wl,-soname,libsqlite3.so.0 -DSQLITE_ENABLE_COLUMN_METADATA \
+      -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_RTREE -DSQLITE_ENABLE_MATH_FUNCTIONS \
+      -o /libsqlite3.so.0 sqlite3.c -lm -ldl -pthread
+
+FROM compiler AS gateway-builder
 WORKDIR /build
 COPY vendor/inky-protocol/ vendor/inky-protocol/
 COPY gateway/Cargo.toml gateway/Cargo.lock gateway/
@@ -76,48 +85,22 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --locked --release --bin inky-gateway --target "$target"; \
     cp "target/$target/release/inky-gateway" /inky-gateway
 
-# ===== STAGE 4: FINAL RUNTIME IMAGE =====
-FROM python:${PYTHON_VERSION}-slim
-
-ARG USE_GPU
-ARG PYTHON_VERSION
-
-ENV TZ=Europe/Copenhagen \
-    USE_GPU=${USE_GPU} \
-    XDG_CACHE_HOME=/app/data/model_cache \
-    PYTHONUNBUFFERED=1
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl openssl \
-    tzdata \
-    fonts-dejavu-core \
-    libgomp1 \
-    libjpeg62-turbo \
-    libpng16-16t64 \
-    libfreetype6 \
-    libheif1 \
-    && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone \
-    && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
-
-RUN mkdir -p /app/data /app/data/model_cache /app/images /app/images/thumbnails
-
-WORKDIR /app
-
-COPY --from=python-builder /usr/local/lib/python${PYTHON_VERSION}/site-packages /usr/local/lib/python${PYTHON_VERSION}/site-packages
-COPY --from=python-builder /usr/local/bin /usr/local/bin
-COPY --from=frontend-builder /frontend/dist /app/frontend/dist
-
-COPY backend /app/backend
+FROM gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a
+ARG USE_GPU=false
+ARG INSTALL_AI=true
+ENV TZ=Europe/Copenhagen USE_GPU=${USE_GPU} HOME=/tmp \
+    XDG_CACHE_HOME=/app/data/model_cache PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+    LD_LIBRARY_PATH=/usr/local/lib
+COPY --from=python-builder /runtime/ /
+COPY --from=sqlite-builder /libsqlite3.so.0 /usr/local/lib/
 COPY --from=gateway-builder /inky-gateway /usr/local/bin/inky-gateway
-COPY wsgi.py gunicorn_config.py entrypoint.sh /app/
-RUN chmod +x /app/entrypoint.sh
-
-# Missing or mismatched Pi assets must fail the image build before setup is offered.
-RUN python -c "from backend.services.pi_setup import verify_release; verify_release()"
-
+WORKDIR /app
+COPY --from=frontend-builder /frontend/dist /app/frontend/dist
+COPY backend /app/backend
+COPY wsgi.py gunicorn_config.py entrypoint.py /app/
+USER 65532:65532
+RUN ["python", "-c", "import os,sqlite3,ssl,gunicorn,paramiko,pillow_heif; from PIL import features,ImageFont; from backend.services.pi_setup import verify_release; verify_release(); assert sqlite3.sqlite_version=='3.55.0' and features.check('libjpeg_turbo'); ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',14); os.environ['INSTALL_AI']!='true' or __import__('onnxruntime')"]
 EXPOSE 5001
-
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
-    CMD curl -f http://localhost:5001/health || exit 1
-
-CMD ["/app/entrypoint.sh"]
+    CMD ["python", "-c", "import http.client; c=http.client.HTTPConnection('127.0.0.1',5001,timeout=5); c.request('GET','/health'); raise SystemExit(c.getresponse().status!=200)"]
+ENTRYPOINT ["python", "/app/entrypoint.py"]
