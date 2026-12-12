@@ -1,22 +1,14 @@
-import multiprocessing
+"""Gunicorn configuration.
 
-# Set multiprocessing start method to 'spawn' to fix CUDA issues
-try:
-    multiprocessing.set_start_method('spawn', force=True)
-except RuntimeError:
-    # Method already set, ignore
-    pass
+Uses a single multi-threaded worker so SQLite, APScheduler, and the background
+AI tagging queue run cleanly in-process without cross-process lock contention.
+"""
 
-# Gunicorn config
 bind = "0.0.0.0:5001"
-workers = 2
-timeout = 300
+workers = 1
 worker_class = "gthread"
-threads = 4
-max_requests = 100
-preload_app = True
-
-# Log settings
+threads = 8
+timeout = 180
 accesslog = "-"
 errorlog = "-"
 loglevel = "info"

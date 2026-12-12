@@ -1,0 +1,381 @@
+import { useEffect, useState } from 'react'
+import Cropper, { type Area } from 'react-easy-crop'
+import { Calendar, Check, Heart, RefreshCw, Send, Sparkles, X } from 'lucide-react'
+import { api, type ContentItem, type Device } from '../api/client'
+
+interface CropStudioModalProps {
+  item: ContentItem
+  devices: Device[]
+  initialDeviceId: number | null
+  onClose: () => void
+  onUpdated: () => void
+  onSchedule: (item: ContentItem) => void
+}
+
+function getAspectRatio(device: Device | undefined): number {
+  if (!device?.resolution) return 800 / 480
+  const [wStr, hStr] = device.resolution.toLowerCase().split('x')
+  const w = Number(wStr) || 800
+  const h = Number(hStr) || 480
+  return device.orientation === 'portrait' ? h / w : w / h
+}
+
+export function CropStudioModal({
+  item,
+  devices,
+  initialDeviceId,
+  onClose,
+  onUpdated,
+  onSchedule,
+}: CropStudioModalProps) {
+  const [deviceId, setDeviceId] = useState<number | null>(
+    initialDeviceId ?? devices[0]?.id ?? null,
+  )
+  const [fitMode, setFitMode] = useState<'cover' | 'contain'>('cover')
+  const [bgColor, setBgColor] = useState('#ffffff')
+  const [crop, setCrop] = useState({ x: 0, y: 0 })
+  const [zoom, setZoom] = useState(1)
+  const [croppedPixels, setCroppedPixels] = useState<Area | null>(null)
+
+  const [title, setTitle] = useState(item.title)
+  const [tagsText, setTagsText] = useState(item.tags.join(', '))
+  const [favorite, setFavorite] = useState(item.favorite)
+
+  const [busy, setBusy] = useState<string | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const activeDevice = devices.find((d) => d.id === deviceId)
+  const aspect = getAspectRatio(activeDevice)
+
+  useEffect(() => {
+    if (!deviceId) return
+    api.getCrop(item.id, deviceId).then((res) => {
+      if (res.crop) {
+        setFitMode(res.crop.fit_mode)
+        setBgColor(res.crop.background_color || '#ffffff')
+      }
+    }).catch(() => {})
+  }, [item.id, deviceId])
+
+  async function saveCropAndMetadata() {
+    await api.updateContent(item.id, {
+      title,
+      tags: tagsText
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean),
+      favorite,
+    })
+    if (deviceId) {
+      await api.saveCrop(item.id, {
+        device_id: deviceId,
+        x: croppedPixels?.x ?? 0,
+        y: croppedPixels?.y ?? 0,
+        width: croppedPixels?.width ?? 0,
+        height: croppedPixels?.height ?? 0,
+        fit_mode: fitMode,
+        background_color: bgColor,
+      })
+    }
+    onUpdated()
+  }
+
+  async function handleSave() {
+    setBusy('saving')
+    setError(null)
+    try {
+      await saveCropAndMetadata()
+      setToast('Saved crop & metadata')
+      setTimeout(() => setToast(null), 2500)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function handleSend() {
+    if (!deviceId) return
+    setBusy('sending')
+    setError(null)
+    try {
+      await saveCropAndMetadata()
+      await api.sendContent(item.id, deviceId)
+      setToast(`Sent to ${activeDevice?.friendly_name ?? 'display'}!`)
+      onUpdated()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function handleAutoTag() {
+    setBusy('tagging')
+    setError(null)
+    try {
+      const res = await api.tagContent(item.id)
+      setTagsText(res.tags.join(', '))
+      setToast(`Tagged: ${res.tags.join(', ') || 'no matches'}`)
+      onUpdated()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function handleRefresh() {
+    setBusy('refreshing')
+    setError(null)
+    try {
+      await api.refreshContent(item.id)
+      setToast('Content refreshed!')
+      onUpdated()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 p-4 backdrop-blur-xs">
+      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-stone-200 px-6 py-4">
+          <div>
+            <h2 className="text-lg font-semibold text-stone-900">Display &amp; Crop Studio</h2>
+            <p className="text-xs text-stone-500">
+              Frame how this {item.kind} appears on your e-ink display
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="grid flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-5">
+          {/* Left: Interactive Canvas */}
+          <div className="relative flex min-h-[360px] flex-col bg-stone-900 lg:col-span-3">
+            {fitMode === 'cover' ? (
+              <div className="relative flex-1">
+                <Cropper
+                  image={item.media_url}
+                  crop={crop}
+                  zoom={zoom}
+                  aspect={aspect}
+                  onCropChange={setCrop}
+                  onZoomChange={setZoom}
+                  onCropComplete={(_area, areaPixels) => setCroppedPixels(areaPixels)}
+                />
+              </div>
+            ) : (
+              <div className="flex flex-1 items-center justify-center p-8">
+                <div
+                  className="flex items-center justify-center overflow-hidden rounded-lg shadow-xl ring-2 ring-white/20"
+                  style={{
+                    aspectRatio: `${aspect}`,
+                    height: aspect >= 1 ? 'auto' : '320px',
+                    width: aspect >= 1 ? '100%' : 'auto',
+                    maxWidth: '480px',
+                    backgroundColor: bgColor,
+                  }}
+                >
+                  <img
+                    src={item.media_url}
+                    alt={item.title}
+                    className="h-full w-full object-contain"
+                  />
+                </div>
+              </div>
+            )}
+
+            {fitMode === 'cover' && (
+              <div className="flex items-center gap-4 border-t border-stone-800 bg-stone-950/90 px-5 py-3 text-xs text-stone-300">
+                <span>Zoom</span>
+                <input
+                  type="range"
+                  min={1}
+                  max={3}
+                  step={0.05}
+                  value={zoom}
+                  onChange={(e) => setZoom(Number(e.target.value))}
+                  className="flex-1 accent-white"
+                />
+                <span>{Math.round(zoom * 100)}%</span>
+              </div>
+            )}
+          </div>
+
+          {/* Right: Controls */}
+          <div className="flex flex-col justify-between gap-5 p-6 lg:col-span-2">
+            <div className="space-y-4">
+              {error && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+                  {error}
+                </div>
+              )}
+              {toast && (
+                <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-700">
+                  <Check className="h-4 w-4" /> {toast}
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-stone-600">Target E-Ink Display</label>
+                <select
+                  value={deviceId ?? ''}
+                  onChange={(e) => setDeviceId(Number(e.target.value))}
+                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                >
+                  {devices.length === 0 && <option value="">No displays configured</option>}
+                  {devices.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.friendly_name} ({d.resolution} · {d.orientation})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-stone-600">Display Framing</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setFitMode('cover')}
+                    className={`rounded-xl border px-3 py-2 text-xs font-medium ${
+                      fitMode === 'cover'
+                        ? 'border-stone-900 bg-stone-900 text-white'
+                        : 'border-stone-200 text-stone-700 hover:bg-stone-50'
+                    }`}
+                  >
+                    Fill &amp; Crop
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFitMode('contain')}
+                    className={`rounded-xl border px-3 py-2 text-xs font-medium ${
+                      fitMode === 'contain'
+                        ? 'border-stone-900 bg-stone-900 text-white'
+                        : 'border-stone-200 text-stone-700 hover:bg-stone-50'
+                    }`}
+                  >
+                    Fit Whole Image
+                  </button>
+                </div>
+                {fitMode === 'contain' && (
+                  <div className="mt-2 flex items-center gap-2 text-xs text-stone-600">
+                    <span>Matte background:</span>
+                    {['#ffffff', '#f5f5f4', '#18181b'].map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setBgColor(c)}
+                        className={`h-5 w-5 rounded-full border ${
+                          bgColor === c ? 'ring-2 ring-stone-900 ring-offset-1' : 'border-stone-300'
+                        }`}
+                        style={{ backgroundColor: c }}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="border-t border-stone-200 pt-4">
+                <div className="mb-2 flex items-center justify-between">
+                  <label className="text-xs font-medium text-stone-600">Title</label>
+                  <button
+                    type="button"
+                    onClick={() => setFavorite((f) => !f)}
+                    className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs ${
+                      favorite ? 'bg-rose-50 text-rose-600' : 'text-stone-500 hover:bg-stone-100'
+                    }`}
+                  >
+                    <Heart className={`h-3.5 w-3.5 ${favorite ? 'fill-rose-500' : ''}`} />
+                    {favorite ? 'Favorited' : 'Favorite'}
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-xs font-medium text-stone-600">Tags (comma-separated)</label>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={handleAutoTag}
+                    className="flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800 disabled:opacity-50"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {busy === 'tagging' ? 'Tagging…' : 'Auto-Tag with AI'}
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={tagsText}
+                  onChange={(e) => setTagsText(e.target.value)}
+                  placeholder="nature, mountain, summer"
+                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                />
+              </div>
+
+              {item.kind !== 'photo' && (
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={handleRefresh}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-stone-300 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${busy === 'refreshing' ? 'animate-spin' : ''}`} />
+                  Refresh {item.kind === 'webpage' ? 'Webpage Snapshot' : 'Smart Widget'}
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2 border-t border-stone-200 pt-4">
+              <button
+                type="button"
+                disabled={!deviceId || busy !== null}
+                onClick={handleSend}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-stone-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-stone-800 disabled:opacity-50"
+              >
+                <Send className="h-4 w-4" />
+                {busy === 'sending' ? 'Sending to Display…' : 'Save & Send to Display'}
+              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={handleSave}
+                  className="rounded-xl border border-stone-300 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                >
+                  {busy === 'saving' ? 'Saving…' : 'Save Only'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose()
+                    onSchedule(item)
+                  }}
+                  className="flex items-center justify-center gap-1.5 rounded-xl border border-stone-300 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                >
+                  <Calendar className="h-3.5 w-3.5" /> Schedule
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

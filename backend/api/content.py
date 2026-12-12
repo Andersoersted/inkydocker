@@ -1,0 +1,420 @@
+"""REST API endpoints for unified content items (photos, webpages, widgets), crops, previews, and sending."""
+
+from __future__ import annotations
+
+import os
+import uuid
+from datetime import datetime, timezone
+from io import BytesIO
+
+from flask import Blueprint, current_app, jsonify, request, send_file, send_from_directory
+from PIL import Image
+from werkzeug.utils import secure_filename
+
+from backend.extensions import db
+from backend.models import AppSettings, ContentItem, CropConfig, Device
+from backend.services.ai_tagger import tagging_queue
+from backend.services.device_client import DeviceCommunicationError
+from backend.services.display_pipeline import (
+    get_crop_for_device,
+    refresh_content_item,
+    render_preview_bytes,
+    send_content_to_device,
+)
+from backend.services.image_processing import (
+    CONVERT_TO_JPEG_EXTENSIONS,
+    allowed_upload,
+    auto_orient_image,
+    create_thumbnail,
+)
+from backend.services.path_helpers import safe_file_path
+from backend.services.providers import WIDGET_TYPES, capture_webpage_screenshot, render_widget
+
+content_bp = Blueprint("api_content", __name__)
+
+
+def _thumb_path_for(filename: str) -> str:
+    base = os.path.splitext(filename)[0]
+    return os.path.join(current_app.config["THUMBNAIL_FOLDER"], f"{base}.webp")
+
+
+@content_bp.route("/api/v1/content", methods=["GET"])
+def list_content():
+    kind = (request.args.get("kind") or "").strip().lower()
+    q = (request.args.get("q") or "").strip()
+    favorite_only = (request.args.get("favorite") or "").lower() == "true"
+
+    try:
+        page = max(1, int(request.args.get("page", 1)))
+        per_page = min(100, max(1, int(request.args.get("per_page", 40))))
+    except ValueError:
+        return jsonify({"error": "Invalid pagination parameters"}), 400
+
+    query = ContentItem.query
+    if kind in ("photo", "webpage", "widget"):
+        query = query.filter_by(kind=kind)
+    if favorite_only:
+        query = query.filter_by(favorite=True)
+    if q:
+        pattern = f"%{q}%"
+        query = query.filter(
+            (ContentItem.title.ilike(pattern))
+            | (ContentItem.tags.ilike(pattern))
+            | (ContentItem.description.ilike(pattern))
+        )
+
+    total = query.count()
+    items = (
+        query.order_by(ContentItem.created_at.desc(), ContentItem.id.desc())
+        .offset((page - 1) * per_page)
+        .limit(per_page)
+        .all()
+    )
+    return (
+        jsonify(
+            {
+                "items": [item.to_dict() for item in items],
+                "total": total,
+                "page": page,
+                "per_page": per_page,
+            }
+        ),
+        200,
+    )
+
+
+@content_bp.route("/api/v1/content/widget-types", methods=["GET"])
+def list_widget_types():
+    return jsonify({"widget_types": [{"id": k, **v} for k, v in WIDGET_TYPES.items()]}), 200
+
+
+@content_bp.route("/api/v1/content/upload", methods=["POST"])
+def upload_photos():
+    files = request.files.getlist("file")
+    if not files or all(not f.filename for f in files):
+        return jsonify({"error": "No files provided"}), 400
+
+    media_folder = current_app.config["MEDIA_FOLDER"]
+    created = []
+    errors = []
+
+    for file in files:
+        if not file or not file.filename:
+            continue
+        if not allowed_upload(file.filename):
+            errors.append(f"Unsupported file type: {file.filename}")
+            continue
+
+        orig_name = secure_filename(file.filename)
+        base, ext_with_dot = os.path.splitext(orig_name)
+        ext = ext_with_dot.lstrip(".").lower()
+        unique_prefix = uuid.uuid4().hex[:8]
+
+        try:
+            if ext in CONVERT_TO_JPEG_EXTENSIONS:
+                filename = f"{unique_prefix}_{base}.jpg"
+                filepath = os.path.join(media_folder, filename)
+                with Image.open(file.stream) as raw_img:
+                    img = auto_orient_image(raw_img).convert("RGB")
+                    img.save(filepath, format="JPEG", quality=94)
+                    w, h = img.size
+            else:
+                filename = f"{unique_prefix}_{orig_name}"
+                filepath = os.path.join(media_folder, filename)
+                file.save(filepath)
+                with Image.open(filepath) as raw_img:
+                    oriented = auto_orient_image(raw_img)
+                    w, h = oriented.size
+
+            create_thumbnail(filepath, _thumb_path_for(filename))
+            item = ContentItem(
+                kind="photo",
+                title=base.replace("_", " ").replace("-", " ").strip() or filename,
+                filename=filename,
+                width=w,
+                height=h,
+                file_size=os.path.getsize(filepath),
+            )
+            db.session.add(item)
+            db.session.commit()
+            created.append(item.to_dict())
+
+            if current_app.config.get("AUTO_TAG_ON_UPLOAD", True):
+                tagging_queue.enqueue(item.id)
+        except Exception as exc:
+            db.session.rollback()
+            errors.append(f"Failed uploading {file.filename}: {exc}")
+
+    status_code = 201 if created else 400
+    return jsonify({"items": created, "errors": errors}), status_code
+
+
+@content_bp.route("/api/v1/content/webpage", methods=["POST"])
+def create_webpage():
+    data = request.get_json(silent=True) or {}
+    title = (data.get("title") or "").strip()
+    url = (data.get("url") or "").strip()
+    if not title or not url:
+        return jsonify({"error": "title and url are required"}), 400
+
+    settings = AppSettings.get_singleton()
+    filename = f"webpage_{uuid.uuid4().hex[:10]}.jpg"
+    filepath = os.path.join(current_app.config["MEDIA_FOLDER"], filename)
+
+    try:
+        capture_webpage_screenshot(
+            url=url,
+            browserless_url=settings.browserless_url or "",
+            filepath=filepath,
+            token=settings.browserless_token or "",
+        )
+        with Image.open(filepath) as img:
+            w, h = img.size
+        create_thumbnail(filepath, _thumb_path_for(filename))
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 502
+
+    item = ContentItem(
+        kind="webpage",
+        title=title,
+        filename=filename,
+        source_url=url,
+        tags="webpage",
+        width=w,
+        height=h,
+        file_size=os.path.getsize(filepath),
+    )
+    db.session.add(item)
+    db.session.commit()
+    return jsonify({"item": item.to_dict()}), 201
+
+
+@content_bp.route("/api/v1/content/widget", methods=["POST"])
+def create_widget():
+    data = request.get_json(silent=True) or {}
+    widget_type = (data.get("widget_type") or "").strip().lower()
+    if widget_type not in WIDGET_TYPES:
+        return jsonify({"error": f"Invalid widget_type: {widget_type!r}"}), 400
+
+    title = (data.get("title") or WIDGET_TYPES[widget_type]["name"]).strip()
+    widget_config = data.get("widget_config") or {}
+    filename = f"widget_{widget_type}_{uuid.uuid4().hex[:8]}.jpg"
+    filepath = os.path.join(current_app.config["MEDIA_FOLDER"], filename)
+
+    try:
+        render_widget(widget_type, widget_config, filepath, size=(800, 480))
+        with Image.open(filepath) as img:
+            w, h = img.size
+        create_thumbnail(filepath, _thumb_path_for(filename))
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+
+    item = ContentItem(
+        kind="widget",
+        title=title,
+        filename=filename,
+        widget_type=widget_type,
+        tags=f"widget, {widget_type}",
+        width=w,
+        height=h,
+        file_size=os.path.getsize(filepath),
+    )
+    item.widget_config = widget_config
+    db.session.add(item)
+    db.session.commit()
+    return jsonify({"item": item.to_dict()}), 201
+
+
+@content_bp.route("/api/v1/content/<int:content_id>", methods=["GET"])
+def get_content(content_id: int):
+    item = db.session.get(ContentItem, content_id)
+    if not item:
+        return jsonify({"error": "Content not found"}), 404
+    return jsonify({"item": item.to_dict()}), 200
+
+
+@content_bp.route("/api/v1/content/<int:content_id>", methods=["PATCH"])
+def update_content(content_id: int):
+    item = db.session.get(ContentItem, content_id)
+    if not item:
+        return jsonify({"error": "Content not found"}), 404
+
+    data = request.get_json(silent=True) or {}
+    if "title" in data and str(data["title"]).strip():
+        item.title = str(data["title"]).strip()
+    if "favorite" in data:
+        item.favorite = bool(data["favorite"])
+    if "tags" in data:
+        tags = data["tags"]
+        item.tags = ", ".join(tags) if isinstance(tags, list) else str(tags)
+    if "source_url" in data and item.kind == "webpage":
+        item.source_url = str(data["source_url"]).strip()
+    if "widget_config" in data and item.kind == "widget":
+        item.widget_config = data["widget_config"] or {}
+
+    item.updated_at = datetime.now(timezone.utc)
+    db.session.commit()
+    return jsonify({"item": item.to_dict()}), 200
+
+
+@content_bp.route("/api/v1/content/<int:content_id>", methods=["DELETE"])
+def delete_content(content_id: int):
+    item = db.session.get(ContentItem, content_id)
+    if not item:
+        return jsonify({"error": "Content not found"}), 404
+
+    media_path = safe_file_path(current_app.config["MEDIA_FOLDER"], item.filename)
+    thumb_path = _thumb_path_for(item.filename)
+    for path in (media_path, thumb_path):
+        if path and os.path.exists(path):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+    db.session.delete(item)
+    db.session.commit()
+    return jsonify({"deleted": True}), 200
+
+
+@content_bp.route("/api/v1/content/<int:content_id>/refresh", methods=["POST"])
+def refresh_content(content_id: int):
+    item = db.session.get(ContentItem, content_id)
+    if not item:
+        return jsonify({"error": "Content not found"}), 404
+    if item.kind not in ("webpage", "widget"):
+        return jsonify({"error": "Only webpages and widgets can be refreshed"}), 400
+    try:
+        refresh_content_item(item)
+        return jsonify({"item": item.to_dict()}), 200
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 502
+
+
+@content_bp.route("/api/v1/content/<int:content_id>/tag", methods=["POST"])
+def tag_content(content_id: int):
+    item = db.session.get(ContentItem, content_id)
+    if not item:
+        return jsonify({"error": "Content not found"}), 404
+    try:
+        result = tagging_queue.tag_content_sync(content_id)
+        if result["status"] != "success":
+            return jsonify({"error": result.get("message", "Tagging failed")}), 500
+        return jsonify({"item": item.to_dict(), "tags": result["tags"]}), 200
+    except ImportError:
+        return jsonify({"error": "AI tagging dependencies (torch/open_clip) are not installed."}), 503
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+
+
+@content_bp.route("/api/v1/content/<int:content_id>/crop", methods=["GET", "PUT"])
+def content_crop(content_id: int):
+    item = db.session.get(ContentItem, content_id)
+    if not item:
+        return jsonify({"error": "Content not found"}), 404
+
+    if request.method == "GET":
+        device_id = request.args.get("device_id", type=int)
+        crop = get_crop_for_device(content_id, device_id)
+        return jsonify({"crop": crop}), 200
+
+    data = request.get_json(silent=True) or {}
+    device_id = data.get("device_id")
+    if device_id is not None:
+        device_id = int(device_id)
+
+    fit_mode = (data.get("fit_mode") or "cover").strip().lower()
+    if fit_mode not in ("cover", "contain"):
+        return jsonify({"error": "fit_mode must be 'cover' or 'contain'"}), 400
+
+    crop = CropConfig.query.filter_by(content_id=content_id, device_id=device_id).first()
+    if not crop:
+        crop = CropConfig(content_id=content_id, device_id=device_id)
+        db.session.add(crop)
+
+    crop.x = float(data.get("x", 0))
+    crop.y = float(data.get("y", 0))
+    crop.width = float(data.get("width", 0))
+    crop.height = float(data.get("height", 0))
+    crop.fit_mode = fit_mode
+    crop.background_color = str(data.get("background_color") or "#ffffff")
+    crop.updated_at = datetime.now(timezone.utc)
+    db.session.commit()
+    return jsonify({"crop": crop.to_dict()}), 200
+
+
+@content_bp.route("/api/v1/content/<int:content_id>/preview", methods=["GET"])
+def preview_content(content_id: int):
+    item = db.session.get(ContentItem, content_id)
+    if not item:
+        return jsonify({"error": "Content not found"}), 404
+    device_id = request.args.get("device_id", type=int)
+    device = db.session.get(Device, device_id) if device_id else Device.query.first()
+    if not device:
+        device = Device(friendly_name="Default", address="localhost", resolution="800x480", orientation="landscape")
+
+    try:
+        jpeg_bytes = render_preview_bytes(item, device)
+        return send_file(BytesIO(jpeg_bytes), mimetype="image/jpeg")
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+
+
+@content_bp.route("/api/v1/content/<int:content_id>/send", methods=["POST"])
+def send_content(content_id: int):
+    item = db.session.get(ContentItem, content_id)
+    if not item:
+        return jsonify({"error": "Content not found"}), 404
+
+    data = request.get_json(silent=True) or {}
+    device_id = data.get("device_id")
+    if not device_id:
+        return jsonify({"error": "device_id is required"}), 400
+    device = db.session.get(Device, int(device_id))
+    if not device:
+        return jsonify({"error": "Device not found"}), 404
+
+    try:
+        history = send_content_to_device(
+            item,
+            device,
+            refresh_if_dynamic=bool(data.get("refresh", False)),
+        )
+        return jsonify({"status": "success", "history": history.to_dict(), "device": device.to_dict()}), 200
+    except DeviceCommunicationError as exc:
+        return jsonify({"error": str(exc)}), 502
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+
+
+@content_bp.route("/media/<filename>")
+def serve_media(filename: str):
+    media_folder = current_app.config["MEDIA_FOLDER"]
+    filepath = safe_file_path(media_folder, filename)
+    if not filepath or not os.path.exists(filepath):
+        return "Not Found", 404
+    return send_from_directory(media_folder, filename)
+
+
+@content_bp.route("/thumbnails/<filename>")
+def serve_thumbnail(filename: str):
+    media_folder = current_app.config["MEDIA_FOLDER"]
+    thumb_folder = current_app.config["THUMBNAIL_FOLDER"]
+    source_path = safe_file_path(media_folder, filename)
+    if not source_path or not os.path.exists(source_path):
+        return "Not Found", 404
+
+    thumb_name = os.path.splitext(filename)[0] + ".webp"
+    thumb_path = safe_file_path(thumb_folder, thumb_name)
+    if not thumb_path:
+        return "Not Found", 404
+
+    if not os.path.exists(thumb_path) or os.path.getmtime(thumb_path) < os.path.getmtime(source_path):
+        try:
+            create_thumbnail(source_path, thumb_path)
+        except Exception:
+            return send_from_directory(media_folder, filename)
+
+    response = send_from_directory(thumb_folder, thumb_name)
+    response.headers["Cache-Control"] = "public, max-age=86400"
+    return response

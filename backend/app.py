@@ -1,0 +1,91 @@
+"""Flask application factory serving the REST API and React SPA."""
+
+from __future__ import annotations
+
+import logging
+import os
+import warnings
+from typing import Any, Dict, Optional
+
+from flask import Flask, jsonify, send_from_directory
+
+from backend.api import content_bp, devices_bp, schedules_bp, settings_bp
+from backend.config import Config
+from backend.extensions import db, migrate
+from backend.services.ai_tagger import tagging_queue
+from backend.services.scheduler_service import scheduler_manager
+
+warnings.filterwarnings("ignore", category=FutureWarning)
+
+try:
+    import pillow_heif
+
+    pillow_heif.register_heif_opener()
+except ImportError:
+    pass
+
+
+def create_app(
+    config_class: type = Config,
+    config_overrides: Optional[Dict[str, Any]] = None,
+) -> Flask:
+    app = Flask(__name__, static_folder=None)
+    app.config.from_object(config_class)
+    if config_overrides:
+        app.config.update(config_overrides)
+
+    log_level = app.config.get("LOG_LEVEL", "INFO")
+    app.logger.setLevel(getattr(logging, log_level, logging.INFO))
+    logging.getLogger("werkzeug").setLevel(logging.WARNING)
+
+    for key in ("DATA_FOLDER", "MEDIA_FOLDER", "THUMBNAIL_FOLDER"):
+        folder = app.config.get(key)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+
+    db.init_app(app)
+    migrate.init_app(app, db)
+
+    app.register_blueprint(devices_bp)
+    app.register_blueprint(content_bp)
+    app.register_blueprint(schedules_bp)
+    app.register_blueprint(settings_bp)
+
+    with app.app_context():
+        db.create_all()
+
+    tagging_queue.init_app(app)
+    scheduler_manager.init_app(app)
+
+    @app.route("/health", methods=["GET"])
+    def health():
+        return jsonify({"status": "ok"}), 200
+
+    # Serve built React SPA from frontend/dist
+    @app.route("/", defaults={"path": ""})
+    @app.route("/<path:path>")
+    def serve_frontend(path: str):
+        if path.startswith(("api/", "media/", "thumbnails/")):
+            return jsonify({"error": "Not found"}), 404
+
+        dist_dir = app.config.get("FRONTEND_DIST_DIR", "")
+        if dist_dir and os.path.isdir(dist_dir):
+            candidate = os.path.join(dist_dir, path)
+            if path and os.path.isfile(candidate):
+                return send_from_directory(dist_dir, path)
+            index_file = os.path.join(dist_dir, "index.html")
+            if os.path.isfile(index_file):
+                return send_from_directory(dist_dir, "index.html")
+
+        return (
+            jsonify(
+                {
+                    "name": "InkyDocker API",
+                    "status": "ok",
+                    "message": "Frontend bundle not built yet. Run 'npm run build' in frontend/ or build via Docker.",
+                }
+            ),
+            200,
+        )
+
+    return app

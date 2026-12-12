@@ -1,0 +1,68 @@
+"""REST API endpoints for application, Browserless, and AI tagging settings."""
+
+from __future__ import annotations
+
+from flask import Blueprint, jsonify, request
+
+from backend.extensions import db
+from backend.models import AppSettings, ContentItem
+from backend.services.ai_tagger import MODELS, list_models, tagging_queue
+
+settings_bp = Blueprint("api_settings", __name__, url_prefix="/api/v1/settings")
+
+
+@settings_bp.route("", methods=["GET"])
+def get_settings():
+    settings = AppSettings.get_singleton()
+    return jsonify({"settings": settings.to_dict(), "ai_status": tagging_queue.status()}), 200
+
+
+@settings_bp.route("", methods=["PATCH"])
+def update_settings():
+    settings = AppSettings.get_singleton()
+    data = request.get_json(silent=True) or {}
+
+    if "browserless_url" in data:
+        settings.browserless_url = str(data["browserless_url"] or "").strip()
+    if "browserless_token" in data:
+        settings.browserless_token = str(data["browserless_token"] or "").strip()
+    if "ai_enabled" in data:
+        settings.ai_enabled = bool(data["ai_enabled"])
+    if "ai_model" in data:
+        model = str(data["ai_model"]).strip().lower()
+        if model not in MODELS:
+            return jsonify({"error": f"Invalid AI model: {model}"}), 400
+        settings.ai_model = model
+    if "ai_max_tags" in data:
+        val = int(data["ai_max_tags"])
+        if not 1 <= val <= 20:
+            return jsonify({"error": "ai_max_tags must be between 1 and 20"}), 400
+        settings.ai_max_tags = val
+    if "ai_min_confidence" in data:
+        val = float(data["ai_min_confidence"])
+        if not 0.01 <= val <= 1.0:
+            return jsonify({"error": "ai_min_confidence must be between 0.01 and 1.0"}), 400
+        settings.ai_min_confidence = val
+    if "default_location" in data and str(data["default_location"]).strip():
+        settings.default_location = str(data["default_location"]).strip()
+
+    db.session.commit()
+    return jsonify({"settings": settings.to_dict()}), 200
+
+
+@settings_bp.route("/ai/models", methods=["GET"])
+def ai_models():
+    return jsonify({"models": list_models()}), 200
+
+
+@settings_bp.route("/ai/status", methods=["GET"])
+def ai_status():
+    return jsonify({"ai_status": tagging_queue.status()}), 200
+
+
+@settings_bp.route("/ai/retag-all", methods=["POST"])
+def retag_all_photos():
+    photos = ContentItem.query.filter_by(kind="photo").all()
+    for photo in photos:
+        tagging_queue.enqueue(photo.id)
+    return jsonify({"queued": len(photos), "ai_status": tagging_queue.status()}), 200

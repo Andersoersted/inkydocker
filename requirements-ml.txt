@@ -1,0 +1,4 @@
+# Integrated AI auto-tagging dependencies (OpenCLIP + PyTorch)
+open_clip_torch>=2.29.0
+torch>=2.5.0
+torchvision>=0.20.0

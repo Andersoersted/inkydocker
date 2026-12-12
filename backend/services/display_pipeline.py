@@ -1,0 +1,148 @@
+"""Unified pipeline for refreshing, previewing, and sending any ContentItem to a Device."""
+
+from __future__ import annotations
+
+import os
+from datetime import datetime, timezone
+from typing import Optional
+
+from flask import current_app
+from PIL import Image
+
+from backend.extensions import db
+from backend.models import AppSettings, ContentItem, CropConfig, Device, SendHistory
+from backend.services.device_client import DeviceCommunicationError, send_image_to_device
+from backend.services.image_processing import (
+    create_thumbnail,
+    image_to_jpeg_bytes,
+    parse_resolution,
+    prepare_image_for_device,
+)
+from backend.services.providers import capture_webpage_screenshot, render_widget
+
+
+def get_crop_for_device(content_id: int, device_id: Optional[int]) -> Optional[dict]:
+    """Look up device-specific crop config, falling back to default (device_id=None)."""
+    crop = None
+    if device_id is not None:
+        crop = CropConfig.query.filter_by(content_id=content_id, device_id=device_id).first()
+    if crop is None:
+        crop = CropConfig.query.filter_by(content_id=content_id, device_id=None).first()
+    return crop.to_dict() if crop else None
+
+
+def refresh_content_item(item: ContentItem, target_size: tuple[int, int] = (800, 480)) -> ContentItem:
+    """Refresh a webpage snapshot or re-render a smart widget in place."""
+    media_folder = current_app.config["MEDIA_FOLDER"]
+    thumb_folder = current_app.config["THUMBNAIL_FOLDER"]
+    filepath = os.path.join(media_folder, item.filename)
+
+    if item.kind == "webpage":
+        if not item.source_url:
+            raise ValueError("Webpage item has no source_url")
+        settings = AppSettings.get_singleton()
+        capture_webpage_screenshot(
+            url=item.source_url,
+            browserless_url=settings.browserless_url or "",
+            filepath=filepath,
+            token=settings.browserless_token or "",
+        )
+    elif item.kind == "widget":
+        render_widget(
+            widget_type=item.widget_type or "note",
+            config=item.widget_config,
+            filepath=filepath,
+            size=target_size,
+        )
+    else:
+        return item
+
+    with Image.open(filepath) as img:
+        item.width, item.height = img.size
+    item.file_size = os.path.getsize(filepath)
+    item.updated_at = datetime.now(timezone.utc)
+
+    thumb_path = os.path.join(thumb_folder, os.path.splitext(item.filename)[0] + ".webp")
+    create_thumbnail(filepath, thumb_path)
+    db.session.commit()
+    return item
+
+
+def render_preview_bytes(item: ContentItem, device: Device) -> bytes:
+    """Render an upright JPEG preview of how item will appear on device."""
+    media_path = os.path.join(current_app.config["MEDIA_FOLDER"], item.filename)
+    crop_info = get_crop_for_device(item.id, device.id)
+    img = prepare_image_for_device(
+        media_path,
+        resolution=device.resolution,
+        orientation=device.orientation,
+        crop_info=crop_info,
+        rotate_for_hardware=False,
+    )
+    return image_to_jpeg_bytes(img, quality=90)
+
+
+def send_content_to_device(
+    item: ContentItem,
+    device: Device,
+    refresh_if_dynamic: bool = False,
+) -> SendHistory:
+    """Optionally refresh dynamic content, crop/rotate for device, send, and record history."""
+    if refresh_if_dynamic and item.kind in ("webpage", "widget"):
+        try:
+            dev_w, dev_h = parse_resolution(device.resolution)
+            target_size = (
+                (dev_h, dev_w)
+                if (device.orientation or "").lower() == "portrait"
+                else (dev_w, dev_h)
+            )
+            refresh_content_item(item, target_size=target_size)
+        except Exception as exc:
+            current_app.logger.warning("Could not refresh %s before send: %s", item.title, exc)
+
+    media_path = os.path.join(current_app.config["MEDIA_FOLDER"], item.filename)
+    if not os.path.exists(media_path):
+        raise FileNotFoundError(f"Media file not found: {item.filename}")
+
+    crop_info = get_crop_for_device(item.id, device.id)
+    final_img = prepare_image_for_device(
+        media_path,
+        resolution=device.resolution,
+        orientation=device.orientation,
+        crop_info=crop_info,
+        rotate_for_hardware=True,
+    )
+    image_bytes = image_to_jpeg_bytes(final_img, quality=95)
+
+    try:
+        send_image_to_device(
+            device.address,
+            image_bytes,
+            item.filename,
+            extra_data={"source": item.kind, "title": item.title},
+        )
+    except DeviceCommunicationError as exc:
+        history = SendHistory(
+            content_id=item.id,
+            device_id=device.id,
+            status="error",
+            message=str(exc),
+        )
+        db.session.add(history)
+        db.session.commit()
+        raise
+
+    now = datetime.now(timezone.utc)
+    device.last_sent_content_id = item.id
+    device.last_sent_at = now
+    device.online = True
+
+    history = SendHistory(
+        content_id=item.id,
+        device_id=device.id,
+        status="success",
+        message=f"Sent {item.title} to {device.friendly_name}",
+    )
+    db.session.add(history)
+    db.session.commit()
+    return history

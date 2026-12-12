@@ -1,0 +1,277 @@
+import { useState } from 'react'
+import {
+  Calendar,
+  Clock,
+  Pause,
+  Play,
+  Plus,
+  Repeat,
+  Shuffle,
+  SkipForward,
+  Trash2,
+} from 'lucide-react'
+import { api, type ScheduleRule } from '../api/client'
+
+interface SchedulePageProps {
+  schedules: ScheduleRule[]
+  onOpenNew: () => void
+  onChanged: () => void
+}
+
+function formatDateTime(iso: string): string {
+  try {
+    return new Date(iso).toLocaleString(undefined, {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+  } catch {
+    return iso
+  }
+}
+
+function ruleBadge(rule: ScheduleRule): string {
+  if (rule.rule_type === 'playlist') {
+    const mins = rule.interval_minutes || 60
+    const label = mins >= 60 ? `Every ${Math.round(mins / 60)}h` : `Every ${mins}m`
+    return `Photo Rotation · ${label}`
+  }
+  if (rule.rule_type === 'interval') {
+    const mins = rule.interval_minutes || 60
+    return mins >= 60 ? `Every ${Math.round(mins / 60)}h` : `Every ${mins}m`
+  }
+  return rule.rule_type.charAt(0).toUpperCase() + rule.rule_type.slice(1)
+}
+
+export function SchedulePage({ schedules, onOpenNew, onChanged }: SchedulePageProps) {
+  const [busyId, setBusyId] = useState<number | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
+
+  function showToast(msg: string) {
+    setToast(msg)
+    setTimeout(() => setToast(null), 3000)
+  }
+
+  async function handleRunNow(rule: ScheduleRule) {
+    setBusyId(rule.id)
+    try {
+      await api.runSchedule(rule.id)
+      showToast(`Executed "${rule.name}"`)
+      onChanged()
+    } catch (e) {
+      showToast(`Error: ${(e as Error).message}`)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleToggle(rule: ScheduleRule) {
+    await api.updateSchedule(rule.id, { enabled: !rule.enabled })
+    onChanged()
+  }
+
+  async function handleSkip(rule: ScheduleRule) {
+    await api.skipSchedule(rule.id)
+    showToast(`Skipped next run for "${rule.name}"`)
+    onChanged()
+  }
+
+  async function handleDelete(rule: ScheduleRule) {
+    if (!confirm(`Delete schedule "${rule.name}"?`)) return
+    await api.deleteSchedule(rule.id)
+    onChanged()
+  }
+
+  // Group upcoming active rules by next 7 days for visual timeline
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(today)
+    d.setDate(today.getDate() + i)
+    return d
+  })
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-stone-900">Schedule &amp; Automations</h1>
+          <p className="text-sm text-stone-500">
+            Schedule photos, auto-refreshing webpages, smart widgets, or rotating photo playlists.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onOpenNew}
+          className="flex items-center gap-2 rounded-xl bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800"
+        >
+          <Plus className="h-4 w-4" />
+          New Schedule
+        </button>
+      </div>
+
+      {toast && (
+        <div className="rounded-xl bg-stone-900 px-4 py-2.5 text-sm text-white">{toast}</div>
+      )}
+
+      {/* 7-Day Visual Strip */}
+      <div className="rounded-2xl border border-stone-200 bg-white p-4">
+        <div className="mb-3 flex items-center gap-2 text-xs font-semibold tracking-wide text-stone-500 uppercase">
+          <Calendar className="h-4 w-4" /> Next 7 Days Overview
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+          {days.map((day) => {
+            const dayEnd = new Date(day)
+            dayEnd.setDate(day.getDate() + 1)
+            const dayRules = schedules.filter((r) => {
+              if (!r.enabled) return false
+              const dt = new Date(r.next_run_at)
+              return dt >= day && dt < dayEnd
+            })
+            const isToday = day.getTime() === today.getTime()
+            return (
+              <div
+                key={day.toISOString()}
+                className={`min-h-[110px] rounded-xl border p-2.5 ${
+                  isToday ? 'border-stone-900 bg-stone-50' : 'border-stone-200 bg-white'
+                }`}
+              >
+                <div className="mb-2 flex items-baseline justify-between">
+                  <span className="text-xs font-semibold text-stone-900">
+                    {day.toLocaleDateString(undefined, { weekday: 'short' })}
+                  </span>
+                  <span className="text-[11px] text-stone-400">
+                    {day.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {dayRules.map((r) => (
+                    <div
+                      key={r.id}
+                      className="rounded-lg px-2 py-1 text-[11px] font-medium text-white"
+                      style={{ backgroundColor: r.device_color || '#3b82f6' }}
+                    >
+                      <div className="truncate">{r.name}</div>
+                      <div className="text-[10px] opacity-85">
+                        {new Date(r.next_run_at).toLocaleTimeString(undefined, {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                  {dayRules.length === 0 && (
+                    <p className="text-[11px] text-stone-300">No runs</p>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
+      {/* Rules List */}
+      {schedules.length === 0 ? (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-stone-300 bg-white py-14 text-center">
+          <Clock className="mb-3 h-9 w-9 text-stone-300" />
+          <p className="text-sm font-medium text-stone-700">No schedule rules yet</p>
+          <p className="mt-1 text-xs text-stone-500">
+            Try scheduling a morning weather widget or a rotating photo playlist.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {schedules.map((rule) => (
+            <div
+              key={rule.id}
+              className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border bg-white p-4 transition ${
+                rule.enabled ? 'border-stone-200' : 'border-stone-200 opacity-60'
+              }`}
+            >
+              <div className="flex items-center gap-4">
+                <div className="relative h-14 w-20 shrink-0 overflow-hidden rounded-xl border border-stone-200 bg-stone-100">
+                  {rule.content_thumbnail ? (
+                    <img
+                      src={rule.content_thumbnail}
+                      alt={rule.name}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-stone-400">
+                      <Shuffle className="h-5 w-5" />
+                    </div>
+                  )}
+                  <span
+                    className="absolute bottom-1 left-1 h-2.5 w-2.5 rounded-full ring-2 ring-white"
+                    style={{ backgroundColor: rule.device_color }}
+                  />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-semibold text-stone-900">{rule.name}</h3>
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-700">
+                      <Repeat className="h-3 w-3" /> {ruleBadge(rule)}
+                    </span>
+                    <span className="text-xs text-stone-500">→ {rule.device_name}</span>
+                  </div>
+                  <p className="mt-1 text-xs text-stone-500">
+                    Next run: <strong className="text-stone-700">{formatDateTime(rule.next_run_at)}</strong>
+                    {rule.last_status && (
+                      <span
+                        className={`ml-3 ${
+                          rule.last_status === 'success' ? 'text-emerald-600' : 'text-red-600'
+                        }`}
+                      >
+                        Last: {rule.last_status} {rule.last_message ? `(${rule.last_message})` : ''}
+                      </span>
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={busyId === rule.id}
+                  onClick={() => handleRunNow(rule)}
+                  title="Run now"
+                  className="flex items-center gap-1 rounded-xl bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-50"
+                >
+                  <Play className="h-3.5 w-3.5" /> Run Now
+                </button>
+                {rule.rule_type !== 'once' && (
+                  <button
+                    type="button"
+                    onClick={() => handleSkip(rule)}
+                    title="Skip next occurrence"
+                    className="rounded-xl border border-stone-200 p-1.5 text-stone-600 hover:bg-stone-100"
+                  >
+                    <SkipForward className="h-4 w-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleToggle(rule)}
+                  title={rule.enabled ? 'Pause' : 'Resume'}
+                  className="rounded-xl border border-stone-200 p-1.5 text-stone-600 hover:bg-stone-100"
+                >
+                  {rule.enabled ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDelete(rule)}
+                  title="Delete"
+                  className="rounded-xl border border-stone-200 p-1.5 text-stone-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

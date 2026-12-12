@@ -27,9 +27,11 @@ var/
 *.egg
 
 # Virtual environments
+.venv/
 venv/
 ENV/
 env/
+.pytest_cache/
 
 # Data and image directories (these should be mounted as volumes)
 data/

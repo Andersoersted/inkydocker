@@ -1,24 +1,33 @@
-version: '3'
-
 services:
   inkydocker:
     build:
       context: .
       args:
         - USE_GPU=${USE_GPU:-false}
-        - PYTHON_VERSION=${PYTHON_VERSION:-3.13.2}
+        - INSTALL_AI=${INSTALL_AI:-true}
+        - PYTHON_VERSION=${PYTHON_VERSION:-3.12}
     image: ${DOCKER_USERNAME:-yourusername}/inkydocker:${IMAGE_TAG:-latest}${USE_GPU:+-gpu}
     ports:
-      - "5001:5001"
+      - "${PORT:-5001}:5001"
     volumes:
       - ./data:/app/data
       - ./images:/app/images
     restart: unless-stopped
     environment:
-      - TZ=Europe/Copenhagen
+      - TZ=${TZ:-Europe/Copenhagen}
+      - SECRET_KEY=${SECRET_KEY:-change-me-in-production}
+      - USE_GPU=${USE_GPU:-false}
+      - AUTO_TAG_ON_UPLOAD=${AUTO_TAG_ON_UPLOAD:-true}
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:5001/"]
+      test: ["CMD", "curl", "-f", "http://localhost:5001/health"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 40s
+      start_period: 20s
+
+  # Optional: uncomment to run Browserless alongside InkyDocker for webpage screenshots
+  # browserless:
+  #   image: ghcr.io/browserless/chromium:latest
+  #   restart: unless-stopped
+  #   environment:
+  #     - TOKEN=${BROWSERLESS_TOKEN:-}
