@@ -47,7 +47,19 @@ RUN if [ "$INSTALL_AI" = "true" ]; then \
       fi && pip install -r requirements-ml.txt; \
     fi
 
-# ===== STAGE 3: FINAL RUNTIME IMAGE =====
+# ===== STAGE 3: VERIFIED PI SETUP FILES =====
+FROM python:${PYTHON_VERSION}-slim AS pi-builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates mtools xz-utils
+WORKDIR /build
+ADD --checksum=sha256:90ecad90745ae6eaaed5d3ae1641496ad076d77a9117a752ed98afbbd6ad92d4 https://downloads.raspberrypi.com/raspios_lite_arm64/images/raspios_lite_arm64-2026-12-11/2026-12-11-raspios-trixie-arm64-lite.img.xz base.img.xz
+COPY backend/services/pi_setup.py backend/services/pi_setup.py
+COPY build_pi_setup.py ./
+RUN python build_pi_setup.py
+COPY build_pi_image.py ./
+RUN python build_pi_image.py
+
+# ===== STAGE 4: FINAL RUNTIME IMAGE =====
 FROM python:${PYTHON_VERSION}-slim
 
 ARG USE_GPU
@@ -79,8 +91,31 @@ COPY --from=python-builder /usr/local/bin /usr/local/bin
 COPY --from=frontend-builder /frontend/dist /app/frontend/dist
 
 COPY backend /app/backend
+COPY --from=pi-builder /build/backend/pi /app/backend/pi
 COPY wsgi.py gunicorn_config.py entrypoint.sh /app/
 RUN chmod +x /app/entrypoint.sh
+
+# Check the actual served file in the final image, including resumable downloads.
+RUN python - <<'PY'
+import tempfile
+from backend.app import create_app
+from backend.services import pi_setup
+
+with tempfile.TemporaryDirectory() as work:
+    app = create_app(config_overrides={
+        "START_SCHEDULER": False, "START_TAGGER_WORKER": False, "AUTO_TAG_ON_UPLOAD": False,
+        "SQLALCHEMY_DATABASE_URI": f"sqlite:///{work}/test.sqlite",
+    })
+    client = app.test_client()
+    info = client.get("/api/v1/devices/setup-info").get_json()
+    image = info["pi_image"]
+    with client.get("/api/v1/devices/setup-image/" + image["name"], headers={"Range": "bytes=0-5"}) as res:
+        assert res.status_code == 206 and res.data == b"\xfd7zXZ\x00"
+        assert res.content_range.length == image["size"] and res.get_etag()[0] == image["sha256"]
+    script = client.post("/api/v1/devices/setup-bundle", json={"format": "cloud-init"})
+    assert script.status_code == 200 and pi_setup.installer_payload().encode() in script.data
+    print("Verified Pi downloads", image["name"], image["sha256"])
+PY
 
 EXPOSE 5001
 

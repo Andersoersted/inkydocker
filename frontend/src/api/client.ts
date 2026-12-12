@@ -52,7 +52,12 @@ export interface DiscoveredNode {
   device_id: number | null
 }
 
+export type PiSetupFormat = 'env' | 'firstrun' | 'cloud-init'
+
 export interface NodeSetupInfo {
+  inky_version: string
+  pi_revision: string
+  pi_image: { name: string; size: number; sha256: string } | null
   hub_url: string
   pairing_token: string
   env_snippet: string
@@ -237,7 +242,7 @@ export const api = {
       method: 'POST',
     }),
   downloadSetupBundle: async (payload: {
-    format: 'env' | 'firstrun'
+    format: PiSetupFormat
     friendly_name?: string
     wifi_ssid?: string
     wifi_password?: string
@@ -255,7 +260,7 @@ export const api = {
       throw new Error(err.error || `Download failed (${res.status})`)
     }
     const blob = await res.blob()
-    const filename = payload.format === 'firstrun' ? 'firstrun.sh' : 'inky-node.env'
+    const filename = { env: 'inky-node.env', firstrun: 'firstrun.sh', 'cloud-init': 'vendor-data' }[payload.format]
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url

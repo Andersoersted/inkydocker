@@ -65,22 +65,23 @@ X-Pairing-Token: <INKY_PAIRING_TOKEN>
 
 InkyDocker probes `GET /api/v1/info` (falling back to `GET /display_info`) when scanning a subnet or clicking **Detect**.
 
-### Zero-Touch SD Card Provisioning (`bootfs` Drop-In)
+### SD card downloads
 
-InkyDocker's **Displays → New Pi Setup** generates two downloadable SD card files:
+**Displays → New Pi Setup** serves the SD card image in the running hub. A separate, private download configures the display. See the [installation steps](../README.md#install-a-pi-display).
 
-1. **`inky-node.env`** (for a pre-baked `inky-node` image):
-   On boot, `inky-node` should check `/boot/firmware/inky-node.env` (and `/boot/inky-node.env`). If found, import it to `/etc/inky-node/config.env` (chmod `600`) and remove the boot copy:
-   ```dotenv
-   INKY_HUB_URL=http://192.168.1.10:5001
-   INKY_PAIRING_TOKEN=...
-   INKY_AUTO_ADOPT=true
-   INKY_DISABLE_UNATTENDED_UPDATES=true
-   INKY_FRIENDLY_NAME=Living Room
-   ```
-   When `INKY_DISABLE_UNATTENDED_UPDATES=true`, `inky-node` leaves OS updates to InkyDocker's **Scheduled OS & Node Updates** controller (which calls `/api/v1/admin/update` and `/api/v1/admin/system-update` on your chosen day/time).
-2. **`firstrun.sh`** (for stock Raspberry Pi OS Lite):
-   Optionally configures Wi-Fi (`nmcli` + country), enables SPI & I2C, disables OS unattended timers, writes `/etc/inky-node/config.env`, installs `inky-node`, and reboots into auto-paired operation with zero SSH.
+- `GET /api/v1/devices/setup-info` includes the tested Pi revision, driver version and, when packaged, the SD image filename, byte count and SHA-256. It also includes the private pairing token and SSH installer command.
+- `GET /api/v1/devices/setup-image/<filename>` serves only that release's compressed image with byte-range support. The generic image has no pairing token or Wi-Fi credentials. On Ethernet it can install standalone.
+- `POST /api/v1/devices/setup-bundle` with `format=cloud-init` produces a personalized `vendor-data` for [Raspberry Pi OS Trixie](https://www.raspberrypi.com/news/cloud-init-on-raspberry-pi-os/). The [cloud-init vendor script](https://docs.cloud-init.io/en/latest/explanation/vendordata.html) runs after first-boot configuration. It includes a verified Git bundle of the Pi app, configures optional Wi-Fi, installs dependencies and checks the driver before reboot. Automatic OS updates are left alone by default.
+- `format=firstrun` generates an equivalent script for an existing system. Run `sudo bash firstrun.sh` on the Pi. Copying a shell script to an arbitrary boot partition does not by itself run it.
+- `format=env` only configures pairing on an installed node. On boot rpiinky imports `inky-node.env` from the boot partition to `/etc/inky-node/config.env` with mode 600 and removes the boot copy. It announces to the configured URL on startup and every five minutes.
+
+The bundled rpiinky app provides v1 info, image, orientation and preview endpoints on port 80. Other optional node capabilities below depend on the node implementation. Keep the Pi on a trusted LAN. Its local administration interface has no login.
+
+### Updating the release
+
+Push and test [rpiinky](https://github.com/Andersoersted/rpiinky), then pin it in [inky-node](https://github.com/Andersoersted/inky-node). Update the two commit IDs, installer SHA-256 and exact driver version in `backend/services/pi_setup.py`. For an OS refresh, update the official Raspberry Pi OS Lite arm64 URL and checksum in the Dockerfile and the matching checksum in `build_pi_image.py`. The hub build fails if any of these disagree. Rebuild and deploy the hub to publish the new download.
+
+To reproduce the Docker build locally, run `python build_pi_setup.py` with Git installed, then `python build_pi_image.py` with the verified `base.img.xz`, mtools and xz-utils. Generated assets in `backend/pi/` stay out of Git. Development checkouts without these files provide a checksum-verified online installer.
 
 ---
 

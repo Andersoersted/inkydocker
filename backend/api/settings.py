@@ -7,6 +7,7 @@ from flask import Blueprint, jsonify, request
 from backend.extensions import db
 from backend.models import AppSettings, ContentItem
 from backend.services.ai_tagger import tagging_queue
+from backend.services.pi_setup import validate_hub
 from backend.services.tagging_models import MODELS, list_models
 
 settings_bp = Blueprint("api_settings", __name__, url_prefix="/api/v1/settings")
@@ -57,7 +58,11 @@ def update_settings():
     if "default_location" in data and str(data["default_location"]).strip():
         settings.default_location = str(data["default_location"]).strip()
     if "hub_url" in data:
-        settings.hub_url = str(data["hub_url"] or "").strip().rstrip("/")
+        try:
+            url = str(data["hub_url"] or "").strip().rstrip("/")
+            settings.hub_url = validate_hub(url) if url else ""
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
     if "immich_url" in data:
         settings.immich_url = str(data["immich_url"] or "").strip().rstrip("/")
     if "immich_api_key" in data:

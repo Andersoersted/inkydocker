@@ -12,6 +12,7 @@ from backend.api import content_bp, devices_bp, immich_bp, schedules_bp, setting
 from backend.config import Config
 from backend.extensions import db
 from backend.schema import initialize_database
+from backend.services import pi_setup
 from backend.services.ai_tagger import BackgroundTaggingQueue
 from backend.services.scheduler_service import scheduler_manager
 
@@ -40,6 +41,11 @@ def create_app(
         folder = app.config.get(key)
         if folder:
             os.makedirs(folder, exist_ok=True)
+
+    if pi_setup.ASSETS.is_dir():
+        pi_setup.installer_payload()
+        app.logger.info("Pi setup ready for rpiinky %s and Pimoroni Inky %s",
+                        pi_setup.PI_REVISION[:12], pi_setup.INKY_VERSION)
 
     db.init_app(app)
 

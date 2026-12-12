@@ -13,7 +13,7 @@ A clean, modern Docker application for controlling networked e-ink displays (suc
 - **Integrated AI Auto-Tagging**: Tags uploaded and imported photos locally with a choice of three models. Search the tags or use them in photo playlists.
 - **Effortless Scheduling & Photo Playlists**: Visual 7-day overview + rules supporting One-Time, Daily, Weekly, Monthly, Every-N-Minutes (great for Weather/RSS/Webpages with auto-refresh), and **Photo Rotation Playlists** (filter by favorites or AI tags).
 - **Easy `inky-node` Discovery & Control Panel**: Auto-discover nodes via mDNS, LAN subnet scan, or zero-config self-registration (with a copy-paste setup command & pairing token). Click any connected display to open its live **Node Control Panel** (screen preview, CPU/RAM/disk/temp telemetry, direct image push, clear/info card, orientation, remote update/reboot, and live logs). See [docs/NODE_PROTOCOL.md](docs/NODE_PROTOCOL.md) for the `inky-node` v1 API spec.
-- **Single-Container Simplicity**: React 19 + Vite 8 + Tailwind CSS v4 frontend built into a single lightweight Python 3.14 + SQLite (WAL) container—no Redis, Celery, or Supervisor required.
+- **Single-Container Simplicity**: React 19 + Vite 8 + Tailwind CSS v4 frontend built into a single Python 3.14 + SQLite (WAL) container—no Redis, Celery, or Supervisor required.
 
 ## Quick Start (Docker)
 
@@ -23,6 +23,15 @@ docker compose up --build -d
 ```
 
 Open `http://localhost:5001`.
+
+### Install a Pi display
+
+1. Open **Displays → New Pi Setup**. Download the 64-bit SD image and flash the `.img.xz` with **Use custom** in Raspberry Pi Imager. This erases the selected card. The hub builds this image from checksum-verified Raspberry Pi OS Lite with a bundled copy of the tested Pi app.
+2. Enter an optional display name and Wi-Fi settings, or connect Ethernet. Download **vendor-data**. Before first boot, replace the file named `vendor-data` on the card's `bootfs` drive with that private download. Leave `user-data` in place. The same setup file works on a fresh Raspberry Pi OS Lite Trixie card.
+3. Power on with internet access for OS packages and Python dependencies. The installer checks Pimoroni Inky 2.7.1 before rebooting. On the local Pi dashboard, open **Display Information** to verify the driver. If provisioning fails, see `journalctl -u inky-firstboot` and retry using the standalone installer.
+4. The Pi announces itself if the configured hub URL accepts a pairing token. With a separate web login, use **Connect by Address** and enter the Pi's LAN address. The hub must be able to reach it on port 80. Keep the Pi on a trusted network.
+
+For an existing Pi, use **Update App & Reboot** on its dashboard. A hub deployment updates the download only. See [Pi release and installation details](docs/NODE_PROTOCOL.md#sd-card-downloads).
 
 ### Optional: Webpage Screenshots (Browserless)
 Uncomment the `browserless` service in `docker-compose.yml` (or point **Settings → Browserless URL** to an existing Browserless container).

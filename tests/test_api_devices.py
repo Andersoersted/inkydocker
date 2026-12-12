@@ -277,7 +277,7 @@ def test_setup_bundle_downloads(client):
     assert "firstrun.sh" in sh_resp.headers.get("Content-Disposition", "")
     script = sh_resp.get_data(as_text=True)
     assert script.startswith("#!/bin/bash")
-    assert "raspi-config nonint do_spi 0" in script
+    assert 'INKY_DEFER_REBOOT=1 bash "$work/install.sh"' in script
     assert "nmcli dev wifi connect 'My Home Wi-Fi'" in script
     assert "apt-daily-upgrade.timer" in script
 

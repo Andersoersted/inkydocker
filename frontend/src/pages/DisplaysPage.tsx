@@ -18,7 +18,7 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react'
-import { api, type Device, type DiscoveredNode } from '../api/client'
+import { api, type Device, type DiscoveredNode, type PiSetupFormat } from '../api/client'
 import { NodeControlPanel } from '../components/NodeControlPanel'
 
 interface DisplaysPageProps {
@@ -59,8 +59,8 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
   const [sdWifiSsid, setSdWifiSsid] = useState('')
   const [sdWifiPass, setSdWifiPass] = useState('')
   const [sdWifiCountry, setSdWifiCountry] = useState('DK')
-  const [sdManageUpdates, setSdManageUpdates] = useState(true)
-  const [downloadingFmt, setDownloadingFmt] = useState<'env' | 'firstrun' | null>(null)
+  const [sdManageUpdates, setSdManageUpdates] = useState(false)
+  const [downloadingFmt, setDownloadingFmt] = useState<PiSetupFormat | null>(null)
 
   const discoverQuery = useQuery({
     queryKey: ['discovered-nodes'],
@@ -143,23 +143,28 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
   }
 
   async function handleSaveHubUrl() {
-    await api.updateSettings({ hub_url: hubUrlDraft.trim() })
-    setEditingHubUrl(false)
-    setupQuery.refetch()
+    try {
+      await api.updateSettings({ hub_url: hubUrlDraft.trim() })
+      setScanError(null)
+      setEditingHubUrl(false)
+      setupQuery.refetch()
+    } catch (err) {
+      setScanError((err as Error).message)
+    }
   }
 
-  async function handleDownloadSetup(format: 'env' | 'firstrun') {
+  async function handleDownloadSetup(format: PiSetupFormat) {
     setDownloadingFmt(format)
     setScanError(null)
     try {
       await api.downloadSetupBundle({
         format,
         friendly_name: sdNodeName.trim() || undefined,
-        wifi_ssid: sdWifiSsid.trim() || undefined,
-        wifi_password: sdWifiPass || undefined,
+        wifi_ssid: format === 'env' ? undefined : sdWifiSsid || undefined,
+        wifi_password: format === 'env' ? undefined : sdWifiPass || undefined,
         wifi_country: sdWifiCountry.trim() || 'DK',
         auto_adopt: true,
-        disable_unattended_updates: sdManageUpdates,
+        disable_unattended_updates: format !== 'env' && sdManageUpdates,
       })
     } catch (err) {
       setScanError((err as Error).message)
@@ -338,6 +343,8 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
 
             {setupQuery.isLoading ? (
               <div className="text-xs text-stone-500">Loading setup details…</div>
+            ) : setupQuery.isError ? (
+              <p className="text-xs text-red-700">{setupQuery.error.message}</p>
             ) : setupQuery.data ? (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -385,46 +392,65 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
                   )}
                 </div>
 
-                {/* Zero-Touch SD Card Generator */}
-                <div className="rounded-xl border border-stone-200 bg-white p-3.5 space-y-3">
-                  <div>
-                    <p className="text-xs font-semibold text-stone-800">
-                      Zero-Touch SD Card Setup (No SSH or Display Needed)
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-stone-500">
-                      Flash your SD card in Raspberry Pi Imager (set Wi-Fi in Imager or enter it
-                      below), drop the downloaded file onto the <code className="rounded bg-stone-100 px-1">bootfs</code> drive,
-                      and power on. The Pi will auto-connect and appear in InkyDocker.
-                    </p>
+                <div className="space-y-4 rounded-xl border border-stone-200 bg-white p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <p className="text-sm font-semibold text-stone-900">Set up an SD card</p>
+                      <p className="text-xs text-stone-600">
+                        Raspberry Pi OS Lite · 64-bit · Pimoroni Inky {setupQuery.data.inky_version}
+                      </p>
+                    </div>
+                    {setupQuery.data.pi_image && (
+                      <a
+                        href={`/api/v1/devices/setup-image/${setupQuery.data.pi_image.name}`}
+                        download={setupQuery.data.pi_image.name}
+                        className="inline-flex items-center gap-2 rounded-xl bg-stone-900 px-4 py-2.5 text-xs font-medium text-white hover:bg-stone-800"
+                      >
+                        <Download className="h-4 w-4" />
+                        Download SD image · {Math.ceil(setupQuery.data.pi_image.size / 1000000)} MB
+                      </a>
+                    )}
                   </div>
-
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
-                    <div>
-                      <label className="mb-1 block text-[11px] font-medium text-stone-600">
-                        Display Name <span className="text-stone-400">(optional)</span>
-                      </label>
+                  <ol className="ml-4 list-decimal space-y-1.5 text-xs leading-relaxed text-stone-600">
+                    <li>
+                      {setupQuery.data.pi_image
+                        ? <>Flash the .img.xz file with <strong>Use custom</strong> in Raspberry Pi Imager. You can also use a fresh Raspberry Pi OS Lite (Trixie) card.</>
+                        : <>Flash Raspberry Pi OS Lite (Trixie) with Raspberry Pi Imager.</>}
+                    </li>
+                    <li>Use Ethernet or enter Wi-Fi details below. Download <strong>vendor-data</strong> and copy it to the card’s <strong>bootfs</strong> drive, replacing the included file. Keep the filename exactly as shown, without .txt.</li>
+                    <li>Power on and keep the Pi online while it installs the driver and reboots. If the hub requires a separate login, add the Pi by its LAN address.</li>
+                  </ol>
+                  {setupQuery.data.pi_image && (
+                    <details className="text-[11px] text-stone-500">
+                      <summary className="cursor-pointer">Verify download · SHA-256</summary>
+                      <code className="mt-1 block break-all select-all">{setupQuery.data.pi_image.sha256}</code>
+                    </details>
+                  )}
+                  <div className="grid gap-3 border-t border-stone-100 pt-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_5rem]">
+                    <label className="min-w-0 text-xs font-medium text-stone-700">
+                      Display name
                       <input
                         type="text"
                         value={sdNodeName}
                         onChange={(e) => setSdNodeName(e.target.value)}
                         placeholder="Living Room"
-                        className="w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs focus:border-stone-900 focus:outline-none"
+                        className="mt-1.5 block w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-xs"
                       />
-                    </div>
+                    </label>
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-stone-600">
-                        Wi-Fi SSID <span className="text-stone-400">(for firstrun.sh)</span>
+                      <label className="mb-1.5 block text-xs font-medium text-stone-600">
+                        Wi-Fi SSID
                       </label>
                       <input
                         type="text"
                         value={sdWifiSsid}
                         onChange={(e) => setSdWifiSsid(e.target.value)}
-                        placeholder="Leave blank if set in Imager"
-                        className="w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs focus:border-stone-900 focus:outline-none"
+                        placeholder="Optional for Ethernet"
+                        className="w-full rounded-lg border border-stone-300 px-2.5 py-2 text-xs focus:border-stone-900 focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-stone-600">
+                      <label className="mb-1.5 block text-xs font-medium text-stone-600">
                         Wi-Fi Password
                       </label>
                       <input
@@ -432,11 +458,11 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
                         value={sdWifiPass}
                         onChange={(e) => setSdWifiPass(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs focus:border-stone-900 focus:outline-none"
+                        className="w-full rounded-lg border border-stone-300 px-2.5 py-2 text-xs focus:border-stone-900 focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-stone-600">
+                      <label className="mb-1.5 block text-xs font-medium text-stone-600">
                         Country
                       </label>
                       <input
@@ -445,41 +471,63 @@ export function DisplaysPage({ devices, onChanged }: DisplaysPageProps) {
                         value={sdWifiCountry}
                         onChange={(e) => setSdWifiCountry(e.target.value.toUpperCase())}
                         placeholder="DK"
-                        className="w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs uppercase focus:border-stone-900 focus:outline-none"
+                        className="w-full rounded-lg border border-stone-300 px-2.5 py-2 text-xs uppercase focus:border-stone-900 focus:outline-none"
                       />
                     </div>
                   </div>
 
-                  <label className="flex items-center gap-2 text-xs text-stone-600">
-                    <input
-                      type="checkbox"
-                      checked={sdManageUpdates}
-                      onChange={(e) => setSdManageUpdates(e.target.checked)}
-                      className="rounded border-stone-300"
-                    />
-                    Disable OS background auto-updates so InkyDocker controls the update schedule
-                  </label>
-
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-3">
                     <button
                       type="button"
                       disabled={downloadingFmt !== null}
-                      onClick={() => handleDownloadSetup('env')}
-                      className="flex items-center gap-1.5 rounded-xl bg-stone-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-50"
+                      onClick={() => handleDownloadSetup('cloud-init')}
+                      className="flex items-center gap-1.5 rounded-lg bg-stone-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-50"
                     >
                       <Download className="h-3.5 w-3.5" />
-                      {downloadingFmt === 'env' ? 'Generating…' : 'Download inky-node.env (Pre-baked Image)'}
+                      {downloadingFmt === 'cloud-init' ? 'Generating…' : 'Download vendor-data'}
                     </button>
-                    <button
-                      type="button"
-                      disabled={downloadingFmt !== null}
-                      onClick={() => handleDownloadSetup('firstrun')}
-                      className="flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-50"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      {downloadingFmt === 'firstrun' ? 'Generating…' : 'Download firstrun.sh (Stock Pi OS)'}
-                    </button>
+                    <p className="min-w-40 flex-1 text-[11px] text-stone-500">
+                      Keep this file private. It contains the pairing token and any Wi-Fi details you entered.
+                    </p>
                   </div>
+                  <details className="border-t border-stone-100 pt-3">
+                    <summary className="cursor-pointer text-xs font-medium text-stone-800">
+                      Other installation options
+                    </summary>
+                    <p className="mt-2 text-xs leading-relaxed text-stone-600">
+                      For a running Pi, use <code>sudo bash firstrun.sh</code>. For an installed node, copy <code>inky-node.env</code> to bootfs to pair on the next boot. The .env file only changes pairing.
+                    </p>
+                    <label className="my-3 flex items-center gap-2 text-xs text-stone-600">
+                      <input
+                        type="checkbox"
+                        checked={sdManageUpdates}
+                        onChange={(e) => setSdManageUpdates(e.target.checked)}
+                        className="rounded border-stone-300"
+                      />
+                      Disable automatic OS updates when installing via vendor-data or firstrun.sh
+                    </label>
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={downloadingFmt !== null}
+                        onClick={() => handleDownloadSetup('firstrun')}
+                        className="flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-50"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        {downloadingFmt === 'firstrun' ? 'Generating…' : 'Download firstrun.sh'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={downloadingFmt !== null}
+                        onClick={() => handleDownloadSetup('env')}
+                        className="flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-50"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        {downloadingFmt === 'env' ? 'Generating…' : 'Download inky-node.env'}
+                      </button>
+                    </div>
+                  </details>
                 </div>
 
                 <div>
