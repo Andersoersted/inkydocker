@@ -187,6 +187,12 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
     }
   }
 
+  function reportSync(errors: string[], summary: string) {
+    setImmichNotice(errors.length
+      ? { type: 'error', text: `${summary} ${errors.length} failed. ${errors[0]}` }
+      : { type: 'success', text: summary })
+  }
+
   async function handleToggleSubscribe(album: ImmichRemoteAlbum) {
     setImmichSyncingId(album.id)
     setImmichNotice(null)
@@ -202,13 +208,9 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
           immich_album_id: album.id,
           sync_now: true,
         })
-        setImmichNotice({
-          type: 'success',
-          text: `Subscribed to "${album.album_name}": copied ${res.imported} photo(s)` +
-            (res.skipped ? `, ${res.skipped} already in Library` : '') +
-            `. Tagged with "${res.subscription.tag_name}".`,
-        })
+        reportSync(res.errors, `Subscribed to “${album.album_name}”. Copied ${res.imported} new photos.`)
       }
+      queryClient.invalidateQueries({ queryKey: ['content'] })
       await loadImmichData(true)
     } catch (err) {
       setImmichNotice({ type: 'error', text: (err as Error).message })
@@ -222,11 +224,8 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
     setImmichNotice(null)
     try {
       const res = await api.syncImmichSubscription(sub.id)
-      setImmichNotice({
-        type: 'success',
-        text: `Synced "${sub.name}": ${res.imported} new, ${res.skipped} existing` +
-          (res.removed ? `, ${res.removed} removed` : '') + '.',
-      })
+      reportSync(res.errors, `Synced “${sub.name}”. Added ${res.imported} and removed ${res.removed} from rotation.`)
+      queryClient.invalidateQueries({ queryKey: ['content'] })
       await loadImmichData(immichAlbums.length > 0)
     } catch (err) {
       setImmichNotice({ type: 'error', text: (err as Error).message })
@@ -238,6 +237,9 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
   async function handleToggleRemoveDeleted(sub: ImmichSubscription, checked: boolean) {
     try {
       await api.updateImmichSubscription(sub.id, { remove_deleted: checked })
+      setImmichAlbums(prev => prev.map(album => album.subscription?.id === sub.id
+        ? { ...album, subscription: { ...album.subscription, remove_deleted: checked } }
+        : album))
       setSubscriptions((prev) =>
         prev.map((s) => (s.id === sub.id ? { ...s, remove_deleted: checked } : s)),
       )
@@ -251,10 +253,8 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
     setImmichNotice(null)
     try {
       const res = await api.syncAllImmich()
-      setImmichNotice({
-        type: 'success',
-        text: `Synced ${res.synced} album(s): ${res.imported} new photo(s), ${res.skipped} existing.`,
-      })
+      reportSync(res.errors, `Synced ${res.synced} albums. Added ${res.imported} and removed ${res.removed} from rotation.`)
+      queryClient.invalidateQueries({ queryKey: ['content'] })
       await loadImmichData(immichAlbums.length > 0)
     } catch (err) {
       setImmichNotice({ type: 'error', text: (err as Error).message })
@@ -298,7 +298,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
           )}
         </div>
         <p className="mb-4 text-xs text-stone-500">
-          Connect to your Immich server and subscribe to albums. Subscribed photos are automatically copied into your Library, tagged by album, and ready to cycle on your e-ink displays.
+          Connect to your Immich server and subscribe to albums. Photos are copied into your Library. Choose the album in Schedule → Photo Rotation. Removed photos leave the rotation on the next sync and stay in the Library by default.
         </p>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -339,8 +339,8 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
               }
               className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
             >
-              <option value="preview">Preview (Recommended — fast JPEG for e-ink)</option>
-              <option value="original">Original (Full uncompressed file)</option>
+              <option value="preview">Preview · smaller download</option>
+              <option value="original">Original · full resolution</option>
             </select>
           </div>
           <div>
@@ -363,9 +363,11 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
         </div>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[11px] text-stone-400">
-            Required API scopes: <code>album.read</code>, <code>asset.read</code>,{' '}
-            <code>asset.view</code>
+          <span className="text-xs text-stone-500">
+            Allow <code>album.read</code>, <code>asset.read</code> and <code>asset.view</code>.
+            {settings.immich_download_quality === 'original' && (
+              <span className="block">Originals also need <code>asset.download</code>.</span>
+            )}
           </span>
           <button
             type="button"
@@ -472,7 +474,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
                             onChange={(e) => handleToggleRemoveDeleted(sub, e.target.checked)}
                             className="h-3.5 w-3.5 rounded accent-stone-900"
                           />
-                          Remove local copy if removed from Immich
+                          Also delete the local copy when removed from this album
                         </label>
                       </div>
                     )}

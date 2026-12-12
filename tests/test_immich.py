@@ -254,3 +254,107 @@ def test_immich_subscribe_sync_cleanup_and_playlist_cycling(
     with app.app_context():
         assert ImmichAlbum.query.count() == 0
         assert ContentItem.query.count() == 1
+
+
+def test_original_cropped_before_resize_and_membership_tracks_album(
+    client, app, sample_device, monkeypatch
+):
+    from pathlib import Path
+    from backend.models import Device
+    from backend.services import immich_sync, scheduler_service
+    from backend.services.time_helpers import now_local
+
+    def asset(name):
+        return {"id": name, "original_filename": name + ".jpg", "type": "IMAGE"}
+
+    albums = {
+        "one": {"album_name": "Family", "assets": [asset("left"), asset("right")]},
+        "two": {"album_name": "Family trips", "assets": [asset("unrelated"), asset("left")]},
+    }
+    fake = FakeImmichClient(albums)
+    original = Image.new("RGB", (3200, 1920), "blue")
+    original.paste("red", (0, 0, 1600, 1920))
+    buffer = BytesIO()
+    original.save(buffer, "JPEG", quality=96)
+    source = buffer.getvalue()
+
+    def download(asset_id, quality):
+        assert quality == "original"
+        fake.downloads.append(asset_id)
+        return source, "image/jpeg"
+
+    fake.download_asset_bytes = download
+    monkeypatch.setattr(immich_sync, "get_immich_client", lambda **kw: fake)
+    monkeypatch.setattr(immich_sync, "ImmichClient", lambda **kw: fake)
+    queued = []
+    app.config.update(AUTO_TAG_ON_UPLOAD=True)
+    monkeypatch.setattr(app.extensions["tagging_queue"], "enqueue", queued.append)
+    client.patch("/api/v1/settings", json={"immich_url": "http://example.test", "immich_api_key": "test"})
+    endpoint = "/api/v1/immich/subscriptions"
+    for album in albums:
+        assert client.post(endpoint, json={"immich_album_id": album}).status_code == 200
+    assert fake.downloads == ["left", "right", "unrelated"]
+    assert len(queued) == 3
+    with app.app_context():
+        item = db.session.get(ContentItem, queued[0])
+        assert (Path(app.config["MEDIA_FOLDER"]) / item.filename).read_bytes() == source
+        portrait = Device(friendly_name="Portrait", address="test:5050", orientation="portrait",
+                          resolution="800x480")
+        db.session.add(portrait)
+        db.session.commit()
+        portrait_id = portrait.id
+
+    content = f"/api/v1/content/{queued[0]}"
+    for target, box in [(sample_device, (0, 0, 1500, 900)), (portrait_id, (1850, 0, 900, 1500))]:
+        coords = dict(zip(("x", "y", "width", "height"), box))
+        assert client.put(content + "/crop", json={"device_id": target, **coords}).status_code == 200
+
+    resized = []
+    resize = Image.Image.resize
+
+    def track_resize(image, size, *args, **kwargs):
+        resized.append((image.size, size))
+        return resize(image, size, *args, **kwargs)
+
+    monkeypatch.setattr(Image.Image, "resize", track_resize)
+    for target, expected, channel in [(sample_device, (800, 480), 0), (portrait_id, (480, 800), 2)]:
+        response = client.get(f"{content}/preview?device_id={target}")
+        with Image.open(BytesIO(response.data)) as rendered:
+            assert rendered.size == expected and rendered.getpixel((250, 250))[channel] > 245
+    assert resized == [((1500, 900), (800, 480)), ((900, 1500), (480, 800))]
+
+    sends = []
+
+    def sent(address, data, filename, **kwargs):
+        with Image.open(BytesIO(data)) as img:
+            sends.append((kwargs["extra_data"]["title"], img.size, img.getpixel((400, 240))))
+
+    clock = now_local()
+    monkeypatch.setattr(scheduler_service, "now_local", lambda: clock)
+    monkeypatch.setattr("backend.services.display_pipeline.send_image_to_device", sent)
+    schedule = client.post("/api/v1/schedules", json={
+        "device_id": portrait_id, "rule_type": "playlist", "immich_album_id": "one",
+        "interval_minutes": 120, "next_run_at": clock.isoformat(),
+    })
+    assert schedule.status_code == 201
+    assert scheduler_service.run_due_schedules(app) == 1
+    assert sends[0][0:2] == ("left", (800, 480)) and sends[0][2][2] > 245
+    assert resized[-1] == ((900, 1500), (480, 800))
+
+    # After an Immich edit the local copy, tags and crop remain for the other album.
+    albums["one"] = {"album_name": "Renamed", "assets": [asset("right"), asset("added")]}
+    monkeypatch.setattr(immich_sync, "utcnow", lambda: datetime.now(timezone.utc) + timedelta(hours=2))
+    assert immich_sync.sync_due_immich_albums(app) == 2
+    assert fake.downloads[-1] == "added" and len(queued) == 4
+    assert client.get(content).get_json()["item"]["tags"] == ["immich:Family trips"]
+    assert client.get(f"{content}/crop?device_id={portrait_id}").get_json()["crop"]["x"] == 1850
+    clock += timedelta(minutes=119)
+    assert scheduler_service.run_due_schedules(app) == 0
+    for minutes in (1, 120, 120):
+        clock += timedelta(minutes=minutes)
+        assert scheduler_service.run_due_schedules(app) == 1
+    assert [s[0] for s in sends] == ["left", "right", "added", "right"]
+    assert client.delete(endpoint + "/1").status_code == 200
+    clock += timedelta(minutes=120)
+    scheduler_service.run_due_schedules(app)
+    assert len(sends) == 4  # Never fall back to the rest of the library.

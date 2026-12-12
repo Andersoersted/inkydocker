@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from backend.extensions import db
-from backend.models import ContentItem, Device, ScheduleRule
+from backend.models import ContentItem, Device, ImmichAlbum, ImmichAsset, ScheduleRule
 from backend.services.device_client import (
     DeviceCommunicationError,
     check_device_online,
@@ -26,10 +26,21 @@ def _pick_next_playlist_item(rule: ScheduleRule) -> ContentItem | None:
     stmt = db.select(ContentItem).filter_by(kind="photo")
     if rule.playlist_favorites_only:
         stmt = stmt.filter_by(favorite=True)
-    if rule.playlist_tag:
-        stmt = stmt.where(ContentItem.tags.ilike(f"%{rule.playlist_tag.strip()}%"))
+    tag = (rule.playlist_tag or "").strip()
+    if rule.immich_album_id:
+        stmt = stmt.join(ImmichAsset).join(ImmichAlbum).where(
+            ImmichAlbum.immich_album_id == rule.immich_album_id,
+            ImmichAlbum.enabled.is_(True),
+        )
+    elif tag.startswith("immich:"):
+        # Older photo rotations referenced the album by name.
+        stmt = stmt.join(ImmichAsset).join(ImmichAlbum).where(
+            ImmichAlbum.tag_name == tag, ImmichAlbum.enabled.is_(True)
+        )
 
-    items = list(db.session.scalars(stmt.order_by(ContentItem.id.asc())).all())
+    items = list(db.session.scalars(stmt.order_by(ContentItem.id.asc())).unique())
+    if tag and not rule.immich_album_id and not tag.startswith("immich:"):
+        items = [item for item in items if any(t.casefold() == tag.casefold() for t in item.tag_list)]
     if not items:
         return None
     if not rule.last_playlist_content_id:
@@ -77,6 +88,7 @@ def execute_schedule_rule(rule: ScheduleRule) -> dict:
         if not item:
             rule.last_status = "error"
             rule.last_message = "No matching photos found for playlist"
+            rule.last_run_at = now_local().isoformat()
             db.session.commit()
             return {"status": "error", "message": rule.last_message}
     else:

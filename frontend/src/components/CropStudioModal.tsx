@@ -9,7 +9,7 @@ interface CropStudioModalProps {
   initialDeviceId: number | null
   onClose: () => void
   onUpdated: () => void
-  onSchedule: (item: ContentItem) => void
+  onSchedule: (item: ContentItem, deviceId: number) => void
 }
 
 function getAspectRatio(device: Device | undefined): number {
@@ -49,14 +49,35 @@ export function CropStudioModal({
   const activeDevice = devices.find((d) => d.id === deviceId)
   const aspect = getAspectRatio(activeDevice)
 
+  const [loadedDevice, setLoadedDevice] = useState<number | null>(null)
+  const [initialPixels, setInitialPixels] = useState<Area>()
+  const [adjusted, setAdjusted] = useState(false)
+  const loading = loadedDevice !== deviceId
+  const canSave = !busy && !loading && (fitMode === 'contain' || !!croppedPixels)
+
   useEffect(() => {
     if (!deviceId) return
-    api.getCrop(item.id, deviceId).then((res) => {
-      if (res.crop) {
-        setFitMode(res.crop.fit_mode)
-        setBgColor(res.crop.background_color || '#ffffff')
-      }
-    }).catch(() => {})
+    let cancelled = false
+    setLoadedDevice(null)
+    setError(null)
+    setToast(null)
+    api.getCrop(item.id, deviceId).then(({ crop: saved }) => {
+      if (cancelled) return
+      const pixels = saved && saved.width > 0 && saved.height > 0
+        ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height }
+        : undefined
+      setInitialPixels(pixels)
+      setCroppedPixels(null)
+      setAdjusted(false)
+      setCrop({ x: 0, y: 0 })
+      setZoom(1)
+      setFitMode(saved?.fit_mode ?? 'cover')
+      setBgColor(saved?.background_color || '#ffffff')
+      setLoadedDevice(deviceId)
+    }).catch(() => {
+      if (!cancelled) setError('Could not load the saved crop. Reopen this photo to retry.')
+    })
+    return () => { cancelled = true }
   }, [item.id, deviceId])
 
   async function saveCropAndMetadata() {
@@ -68,12 +89,15 @@ export function CropStudioModal({
       favorite,
     })
     if (deviceId) {
+      // Reopening a saved crop can round coordinates in the browser. Preserve
+      // the original source pixels until the user actually adjusts the frame.
+      const pixels = adjusted ? croppedPixels : initialPixels ?? croppedPixels
       await api.saveCrop(item.id, {
         device_id: deviceId,
-        x: croppedPixels?.x ?? 0,
-        y: croppedPixels?.y ?? 0,
-        width: croppedPixels?.width ?? 0,
-        height: croppedPixels?.height ?? 0,
+        x: pixels?.x ?? 0,
+        y: pixels?.y ?? 0,
+        width: pixels?.width ?? 0,
+        height: pixels?.height ?? 0,
         fit_mode: fitMode,
         background_color: bgColor,
       })
@@ -104,6 +128,21 @@ export function CropStudioModal({
       await api.sendContent(item.id, deviceId)
       setToast(`Sent to ${activeDevice?.friendly_name ?? 'display'}!`)
       onUpdated()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function handleSchedule() {
+    if (!deviceId) return
+    setBusy('scheduling')
+    setError(null)
+    try {
+      await saveCropAndMetadata()
+      onSchedule({ ...item, title }, deviceId)
+      onClose()
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -161,6 +200,7 @@ export function CropStudioModal({
             </p>
           </div>
           <button
+            aria-label="Close crop studio"
             onClick={onClose}
             className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
           >
@@ -171,10 +211,15 @@ export function CropStudioModal({
         <div className="grid flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-5">
           {/* Left: Interactive Canvas */}
           <div className="relative flex min-h-[360px] flex-col bg-stone-900 lg:col-span-3">
-            {fitMode === 'cover' ? (
+            {loading ? (
+              <div className="m-auto text-sm text-stone-300">{error ? 'Crop unavailable' : 'Loading crop…'}</div>
+            ) : fitMode === 'cover' ? (
               <div className="relative flex-1">
                 <Cropper
+                  key={deviceId}
                   image={item.media_url}
+                  initialCroppedAreaPixels={initialPixels}
+                  onInteractionStart={() => setAdjusted(true)}
                   crop={crop}
                   zoom={zoom}
                   aspect={aspect}
@@ -204,16 +249,20 @@ export function CropStudioModal({
               </div>
             )}
 
-            {fitMode === 'cover' && (
+            {!loading && fitMode === 'cover' && (
               <div className="flex items-center gap-4 border-t border-stone-800 bg-stone-950/90 px-5 py-3 text-xs text-stone-300">
                 <span>Zoom</span>
                 <input
+                  aria-label="Crop zoom"
                   type="range"
                   min={1}
                   max={3}
                   step={0.05}
                   value={zoom}
-                  onChange={(e) => setZoom(Number(e.target.value))}
+                  onChange={(e) => {
+                    setAdjusted(true)
+                    setZoom(Number(e.target.value))
+                  }}
                   className="flex-1 accent-white"
                 />
                 <span>{Math.round(zoom * 100)}%</span>
@@ -238,6 +287,8 @@ export function CropStudioModal({
               <div>
                 <label className="mb-1 block text-xs font-medium text-stone-600">Target E-Ink Display</label>
                 <select
+                  aria-label="Target display"
+                  disabled={!!busy}
                   value={deviceId ?? ''}
                   onChange={(e) => setDeviceId(Number(e.target.value))}
                   className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
@@ -355,7 +406,7 @@ export function CropStudioModal({
             <div className="space-y-2 border-t border-stone-200 pt-4">
               <button
                 type="button"
-                disabled={!deviceId || busy !== null}
+                disabled={!deviceId || !canSave}
                 onClick={handleSend}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-stone-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-stone-800 disabled:opacity-50"
               >
@@ -365,7 +416,7 @@ export function CropStudioModal({
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  disabled={busy !== null}
+                  disabled={!canSave}
                   onClick={handleSave}
                   className="rounded-xl border border-stone-300 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
                 >
@@ -373,10 +424,8 @@ export function CropStudioModal({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    onClose()
-                    onSchedule(item)
-                  }}
+                  disabled={!deviceId || !canSave}
+                  onClick={handleSchedule}
                   className="flex items-center justify-center gap-1.5 rounded-xl border border-stone-300 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
                 >
                   <Calendar className="h-3.5 w-3.5" /> Schedule

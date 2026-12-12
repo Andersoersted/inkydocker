@@ -60,7 +60,15 @@ def save_image_bytes_as_jpeg(content: bytes, dest_path: str) -> tuple[int, int]:
             fd, tmp_path = tempfile.mkstemp(prefix=".immich_", suffix=".jpg", dir=parent_dir)
             try:
                 with os.fdopen(fd, "wb") as f:
-                    img.save(f, format="JPEG", quality=92)
+                    # Preserve native resolution and avoid a second JPEG encode
+                    # before the per-display crop when the source is upright.
+                    if (
+                        raw_img.format == "JPEG" and raw_img.mode == "RGB"
+                        and raw_img.getexif().get(274, 1) == 1
+                    ):
+                        f.write(content)
+                    else:
+                        img.save(f, format="JPEG", quality=97, subsampling=0)
                 os.replace(tmp_path, dest_path)
             except Exception:
                 if os.path.exists(tmp_path):
@@ -107,7 +115,7 @@ class ImmichClient:
         if status == 403:
             raise ImmichClientError(
                 f"Immich permission denied (403 Forbidden) while {context}. "
-                "Ensure your API key has album.read, asset.read, and asset.view permissions.",
+                "Check album.read, asset.read and asset.view. Originals also require asset.download.",
                 status_code=status,
             )
         if status == 404:
@@ -214,12 +222,14 @@ class ImmichClient:
         except ValueError as exc:
             raise ImmichClientError(f"Invalid JSON from Immich /albums/{album_id}: {exc}") from exc
 
-        raw_assets = data.get("assets") or []
+        if not isinstance(data, dict) or not isinstance(data.get("assets"), list):
+            raise ImmichClientError("No complete asset list returned by Immich")
+        raw_assets = data["assets"]
         image_assets = []
         skipped_non_images = 0
         for asset in raw_assets:
             if not isinstance(asset, dict) or not asset.get("id"):
-                continue
+                raise ImmichClientError("Incomplete asset in Immich album")
             asset_type = str(asset.get("type", "IMAGE")).upper()
             if asset_type != "IMAGE":
                 skipped_non_images += 1
@@ -259,10 +269,10 @@ class ImmichClient:
         return resp.content, content_type
 
     def download_asset_bytes(
-        self, asset_id: str, quality: str = "preview"
+        self, asset_id: str, quality: str = "original"
     ) -> tuple[bytes, str]:
-        """Download an asset as either Immich preview (default) or original binary."""
-        if (quality or "preview").lower() == "original":
+        """Download an asset as the original binary (default) or an Immich preview."""
+        if (quality or "original").lower() == "original":
             resp = self._request(
                 "GET",
                 f"/assets/{asset_id}/original",

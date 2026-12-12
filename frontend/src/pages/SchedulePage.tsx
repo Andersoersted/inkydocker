@@ -33,14 +33,10 @@ function formatDateTime(iso: string): string {
 }
 
 function ruleBadge(rule: ScheduleRule): string {
-  if (rule.rule_type === 'playlist') {
+  if (rule.rule_type === 'playlist' || rule.rule_type === 'interval') {
     const mins = rule.interval_minutes || 60
-    const label = mins >= 60 ? `Every ${Math.round(mins / 60)}h` : `Every ${mins}m`
-    return `Photo Rotation · ${label}`
-  }
-  if (rule.rule_type === 'interval') {
-    const mins = rule.interval_minutes || 60
-    return mins >= 60 ? `Every ${Math.round(mins / 60)}h` : `Every ${mins}m`
+    const label = mins % 60 === 0 ? `Every ${mins / 60}h` : `Every ${mins}m`
+    return rule.rule_type === 'playlist' ? `Photo Rotation · ${label}` : label
   }
   return rule.rule_type.charAt(0).toUpperCase() + rule.rule_type.slice(1)
 }

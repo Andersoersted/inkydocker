@@ -42,6 +42,8 @@ class ScheduleRule(db.Model):
     interval_minutes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     # Playlist filters (used when rule_type == 'playlist')
+    # Remote ID survives a rename, unsubscribe, and subsequent re-subscription.
+    immich_album_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     playlist_tag: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     playlist_favorites_only: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     last_playlist_content_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
@@ -72,6 +74,7 @@ class ScheduleRule(db.Model):
             "rule_type": self.rule_type,
             "next_run_at": self.next_run_at,
             "interval_minutes": self.interval_minutes,
+            "immich_album_id": self.immich_album_id,
             "playlist_tag": self.playlist_tag,
             "playlist_favorites_only": bool(self.playlist_favorites_only),
             "refresh_before_send": bool(self.refresh_before_send),

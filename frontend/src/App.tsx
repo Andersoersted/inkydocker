@@ -28,7 +28,16 @@ export default function App() {
   })
   const contentQuery = useQuery({
     queryKey: ['content'],
-    queryFn: () => api.listContent().then((r) => r.items),
+    queryFn: async () => {
+      const first = await api.listContent({ page: 1 })
+      const photos = new Map(first.items.map(item => [item.id, item]))
+      for (let page = 2; page <= Math.ceil(first.total / 100); page++) {
+        const response = await api.listContent({ page })
+        response.items.forEach(item => photos.set(item.id, item))
+      }
+      return [...photos.values()]
+    },
+    refetchInterval: page === 'library' ? 60_000 : false,
   })
   const { data: aiStatus } = useQuery({
     queryKey: ['ai-status'],
@@ -88,6 +97,7 @@ export default function App() {
             ).map(([key, label, Icon]) => (
               <button
                 key={key}
+                aria-label={label}
                 type="button"
                 onClick={() => setPage(key)}
                 className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition ${
@@ -146,7 +156,10 @@ export default function App() {
           initialDeviceId={activeDeviceId}
           onClose={() => setCropItem(null)}
           onUpdated={invalidateAll}
-          onSchedule={(item) => setScheduleTarget(item)}
+          onSchedule={(item, deviceId) => {
+            setSelectedDeviceId(deviceId)
+            setScheduleTarget(item)
+          }}
         />
       )}
 

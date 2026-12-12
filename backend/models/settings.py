@@ -41,7 +41,7 @@ class AppSettings(db.Model):
     immich_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True, default="")
     immich_api_key: Mapped[Optional[str]] = mapped_column(String(512), nullable=True, default="")
     immich_download_quality: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="preview"
+        String(20), nullable=False, default="original"
     )
     immich_sync_interval_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
 
@@ -70,7 +70,7 @@ class AppSettings(db.Model):
             "hub_url": self.hub_url or "",
             "immich_url": self.immich_url or "",
             "immich_has_api_key": bool(self.immich_api_key),
-            "immich_download_quality": self.immich_download_quality or "preview",
+            "immich_download_quality": self.immich_download_quality or "original",
             "immich_sync_interval_minutes": (
                 self.immich_sync_interval_minutes
                 if self.immich_sync_interval_minutes is not None

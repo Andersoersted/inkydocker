@@ -67,7 +67,7 @@ def update_settings():
         elif data.get("clear_immich_api_key"):
             settings.immich_api_key = ""
     if "immich_download_quality" in data:
-        quality = str(data["immich_download_quality"] or "preview").strip().lower()
+        quality = str(data["immich_download_quality"] or "original").strip().lower()
         if quality not in {"preview", "original"}:
             return jsonify({"error": "immich_download_quality must be 'preview' or 'original'"}), 400
         settings.immich_download_quality = quality

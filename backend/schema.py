@@ -57,7 +57,7 @@ def initialize_database() -> None:
             "hub_url": "VARCHAR(256)",
             "immich_url": "VARCHAR(512) DEFAULT ''",
             "immich_api_key": "VARCHAR(512) DEFAULT ''",
-            "immich_download_quality": "VARCHAR(20) DEFAULT 'preview'",
+            "immich_download_quality": "VARCHAR(20) DEFAULT 'original'",
             "immich_sync_interval_minutes": "INTEGER DEFAULT 60",
         },
     }

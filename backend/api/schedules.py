@@ -5,7 +5,7 @@ from __future__ import annotations
 from flask import Blueprint, jsonify, request
 
 from backend.extensions import db
-from backend.models import ContentItem, Device, ScheduleRule
+from backend.models import ContentItem, Device, ImmichAlbum, ScheduleRule
 from backend.services.scheduler_service import execute_schedule_rule
 from backend.services.time_helpers import compute_next_run, first_runs_by_day, parse_iso_datetime
 
@@ -60,6 +60,14 @@ def create_schedule():
     except Exception as exc:
         return jsonify({"error": f"Invalid next_run_at: {exc}"}), 400
 
+    album_id = data.get("immich_album_id")
+    if album_id:
+        album = db.session.scalar(
+            db.select(ImmichAlbum).filter_by(immich_album_id=album_id, enabled=True)
+        )
+        if rule_type != "playlist" or not album:
+            return jsonify({"error": "Select an active Immich subscription for photo rotation"}), 400
+
     default_name = (
         f"Photo Rotation ({device.friendly_name})"
         if rule_type == "playlist"
@@ -74,7 +82,8 @@ def create_schedule():
         next_run_at=dt.isoformat(),
         monthly_day=dt.day if rule_type == "monthly" else None,
         interval_minutes=int(data["interval_minutes"]) if data.get("interval_minutes") else None,
-        playlist_tag=(data.get("playlist_tag") or "").strip() or None,
+        immich_album_id=album_id or None,
+        playlist_tag=None if album_id else (data.get("playlist_tag") or "").strip() or None,
         playlist_favorites_only=bool(data.get("playlist_favorites_only", False)),
         refresh_before_send=bool(data.get("refresh_before_send", True)),
         enabled=bool(data.get("enabled", True)),

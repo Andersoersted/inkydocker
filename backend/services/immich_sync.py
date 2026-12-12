@@ -44,7 +44,7 @@ def get_immich_settings() -> tuple[str, str, str, int]:
     settings = AppSettings.get_singleton()
     url = (settings.immich_url or current_app.config.get("IMMICH_URL") or "").strip()
     api_key = (settings.immich_api_key or current_app.config.get("IMMICH_API_KEY") or "").strip()
-    quality = (settings.immich_download_quality or "preview").strip().lower()
+    quality = (settings.immich_download_quality or "original").strip().lower()
     interval = (
         settings.immich_sync_interval_minutes
         if settings.immich_sync_interval_minutes is not None
@@ -65,6 +65,16 @@ def get_immich_client(
             "Immich is not configured. Enter your Immich server IP/URL and API key in Settings."
         )
     return ImmichClient(server_url=url, api_key=key)
+
+
+def _discard_unused_album_tag(item: ContentItem, tag: str) -> None:
+    other = db.session.scalar(
+        db.select(ImmichAsset.id).join(ImmichAlbum).where(
+            ImmichAsset.content_id == item.id, ImmichAlbum.tag_name == tag
+        )
+    )
+    if other is None:
+        item.tags = ", ".join(t for t in item.tag_list if t != tag)
 
 
 def _delete_content_if_unused(content_id: int) -> None:
@@ -109,6 +119,7 @@ def sync_immich_album(
         raise
 
     album_name = album_data.get("album_name") or album.name or "Untitled Album"
+    old_tag = album.tag_name
     album.name = album_name
     album.tag_name = make_album_tag(album_name)
     remote_assets: list[dict[str, Any]] = album_data.get("assets") or []
@@ -207,19 +218,25 @@ def sync_immich_album(
             )
         imported += 1
 
+    # Album membership controls rotation independently of local file retention.
     removed = 0
-    if album.remove_deleted:
-        remote_ids = {a["id"] for a in remote_assets}
-        album_links = db.session.scalars(
-            db.select(ImmichAsset).filter_by(album_id=album.id)
-        ).all()
-        for link in album_links:
-            if link.immich_asset_id not in remote_ids:
-                cid = link.content_id
-                db.session.delete(link)
-                db.session.flush()
-                _delete_content_if_unused(cid)
-                removed += 1
+    remote_ids = {a["id"] for a in remote_assets}
+    album_links = db.session.scalars(db.select(ImmichAsset).filter_by(album_id=album.id)).all()
+    for link in album_links:
+        detached = link.immich_asset_id not in remote_ids
+        if not detached and album.tag_name == old_tag:
+            continue
+        item = link.content
+        if detached:
+            db.session.delete(link)
+            db.session.flush()
+            removed += 1
+        if item:
+            _discard_unused_album_tag(item, old_tag)
+            if not detached:
+                item.tags = _merge_tag(item.tags, album.tag_name)
+            if detached and album.remove_deleted:
+                _delete_content_if_unused(item.id)
 
     db.session.flush()
     album.asset_count = (
@@ -295,12 +312,14 @@ def subscribe_and_sync_album(
 def unsubscribe_album(album: ImmichAlbum, *, delete_photos: bool = False) -> None:
     """Unsubscribe from an Immich album, optionally removing photos exclusive to it."""
     links = db.session.scalars(db.select(ImmichAsset).filter_by(album_id=album.id)).all()
-    content_ids = [link.content_id for link in links]
+    items = [link.content for link in links if link.content]
+    old_tag = album.tag_name
     db.session.delete(album)
     db.session.flush()
-    if delete_photos:
-        for cid in content_ids:
-            _delete_content_if_unused(cid)
+    for item in items:
+        _discard_unused_album_tag(item, old_tag)
+        if delete_photos:
+            _delete_content_if_unused(item.id)
     db.session.commit()
 
 
@@ -331,5 +350,6 @@ def sync_due_immich_albums(app) -> int:
                 sync_immich_album(album, client=client)
                 synced += 1
             except Exception as exc:
+                db.session.rollback()
                 logger.error("Auto-sync failed for Immich album %s: %s", album.name, exc)
     return synced

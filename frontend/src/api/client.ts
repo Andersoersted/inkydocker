@@ -126,6 +126,7 @@ export interface ScheduleRule {
   first_runs?: string[]
   next_run_at: string
   interval_minutes: number | null
+  immich_album_id: string | null
   playlist_tag: string | null
   playlist_favorites_only: boolean
   refresh_before_send: boolean
@@ -346,11 +347,15 @@ export const api = {
   },
 
   // Content
-  listContent: (params?: { kind?: string; q?: string; favorite?: boolean }) => {
+  listContent: (params?: { kind?: string; q?: string; favorite?: boolean; page?: number }) => {
     const qs = new URLSearchParams()
     if (params?.kind && params.kind !== 'all') qs.set('kind', params.kind)
     if (params?.q) qs.set('q', params.q)
     if (params?.favorite) qs.set('favorite', 'true')
+    if (params?.page) {
+      qs.set('page', String(params.page))
+      qs.set('per_page', '100')
+    }
     return request<{ items: ContentItem[]; total: number }>(`/api/v1/content?${qs.toString()}`)
   },
   uploadPhotos: (files: FileList | File[]) => {

@@ -27,6 +27,15 @@ Open `http://localhost:5001`.
 ### Optional: Webpage Screenshots (Browserless)
 Uncomment the `browserless` service in `docker-compose.yml` (or point **Settings → Browserless URL** to an existing Browserless container).
 
+### Rotate a shared Immich album
+
+1. Open **Settings → Immich Album Sync**. Enter the server URL and a key with `album.read`, `asset.read`, `asset.view` and, for originals, [`asset.download`](https://github.com/immich-app/immich/blob/main/server/src/controllers/asset-media.controller.ts). Choose **Original** for full-resolution cropping.
+2. Select **Test & Load Albums**, then **Subscribe**. New photos copy into the Library on sync. The default interval is 60 minutes. Zero turns off background sync. **Sync All Now** runs it immediately.
+3. In **Library**, open a photo and select the target display. Frame it and choose **Save Only** for each display. Crop coordinates refer to the full, upright source image. Rendering crops first, resizes once to the target resolution, then rotates for portrait hardware.
+4. Choose **Schedule → New Schedule → Photo Rotation**, select the display and subscribed album, and set the start time and interval. The default is 120 minutes. Rotation and sync intervals are independent.
+
+Each rotation follows the Immich album ID through renames. A photo removed in Immich leaves the rotation on the next successful sync. The hub retains local copies by default. Optional deletion only applies to photos no other subscription references.
+
 ### Automatic photo tagging
 
 Open **Settings → Automatic AI Photo Tagging** and select a size. Selecting a model saves it immediately and starts a background download. New installs use Medium on first upload if you have not picked a size. Existing installs keep their selected size.

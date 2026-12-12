@@ -38,6 +38,7 @@ export function ScheduleModal({
   )
   const [nextRunAt, setNextRunAt] = useState(defaultLocalDateTime())
   const [intervalMinutes, setIntervalMinutes] = useState(120)
+  const [albumId, setAlbumId] = useState('')
   const [playlistTag, setPlaylistTag] = useState('')
   const [favoritesOnly, setFavoritesOnly] = useState(false)
   const [refreshBeforeSend, setRefreshBeforeSend] = useState(true)
@@ -48,7 +49,7 @@ export function ScheduleModal({
   useEffect(() => {
     api
       .listImmichSubscriptions()
-      .then((res) => setImmichSubs(res.subscriptions))
+      .then((res) => setImmichSubs(res.subscriptions.filter(sub => sub.enabled)))
       .catch(() => {})
   }, [])
 
@@ -65,7 +66,8 @@ export function ScheduleModal({
         next_run_at: nextRunAt,
         interval_minutes:
           ruleType === 'interval' || ruleType === 'playlist' ? intervalMinutes : null,
-        playlist_tag: ruleType === 'playlist' ? playlistTag : null,
+        immich_album_id: ruleType === 'playlist' && albumId ? albumId : null,
+        playlist_tag: ruleType === 'playlist' && !albumId ? playlistTag : null,
         playlist_favorites_only: ruleType === 'playlist' ? favoritesOnly : false,
         refresh_before_send: refreshBeforeSend,
       })
@@ -80,7 +82,7 @@ export function ScheduleModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl">
+      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-stone-200 px-6 py-4">
           <h2 className="text-lg font-semibold text-stone-900">New Schedule Rule</h2>
           <button
@@ -177,36 +179,41 @@ export function ScheduleModal({
               {immichSubs.length > 0 && (
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-stone-500">
-                    Quick-pick Subscribed Immich Album
+                    Subscribed Immich album
                   </label>
                   <select
-                    value={immichSubs.some((s) => s.tag_name === playlistTag) ? playlistTag : ''}
+                    aria-label="Subscribed Immich album"
+                    value={albumId}
                     onChange={(e) => {
                       const val = e.target.value
-                      setPlaylistTag(val)
-                      const match = immichSubs.find((s) => s.tag_name === val)
-                      if (match && !name.trim()) {
-                        setName(`${match.name} Rotation`)
+                      setAlbumId(val)
+                      const match = immichSubs.find((s) => s.immich_album_id === val)
+                      if (!name.trim() || name === preselectedItem?.title || immichSubs.some(s => name === `${s.name} Rotation`)) {
+                        setName(match ? `${match.name} Rotation` : '')
                       }
                     }}
                     className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
                   >
                     <option value="">All photos / custom tag…</option>
                     {immichSubs.map((sub) => (
-                      <option key={sub.id} value={sub.tag_name}>
+                      <option key={sub.id} value={sub.immich_album_id}>
                         Immich: {sub.name} ({sub.asset_count} photos)
                       </option>
                     ))}
                   </select>
                 </div>
               )}
-              <input
-                type="text"
-                value={playlistTag}
-                onChange={(e) => setPlaylistTag(e.target.value)}
-                placeholder="Optional tag filter (e.g. family, immich:Living Room)"
-                className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
-              />
+              {albumId ? (
+                <p className="text-xs text-stone-600">Add or remove photos in Immich to change this rotation after the next sync.</p>
+              ) : (
+                <input
+                  type="text"
+                  value={playlistTag}
+                  onChange={(e) => setPlaylistTag(e.target.value)}
+                  placeholder="Optional tag filter (e.g. family, immich:Living Room)"
+                  className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+                />
+              )}
               <label className="flex items-center gap-2 text-xs text-stone-700">
                 <input
                   type="checkbox"
@@ -239,6 +246,8 @@ export function ScheduleModal({
                   type="number"
                   min={5}
                   max={10080}
+                  aria-label="Repeat every (minutes)"
+                  required
                   value={intervalMinutes}
                   onChange={(e) => setIntervalMinutes(Number(e.target.value))}
                   className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
