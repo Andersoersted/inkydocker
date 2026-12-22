@@ -13,6 +13,7 @@ from PIL import Image
 from werkzeug.utils import secure_filename
 
 from backend.services.image_processing import auto_orient_image, save_thumbnail
+from backend.services.url_safety import sanitize_image_mime, validate_safe_path_id
 
 
 class ImmichClientError(RuntimeError):
@@ -279,6 +280,10 @@ class ImmichClient:
 
     def get_album(self, album_id: str) -> dict[str, Any]:
         """Fetch an Immich album and return its metadata + image-only assets."""
+        try:
+            album_id = validate_safe_path_id(album_id, "album ID")
+        except ValueError as exc:
+            raise ImmichClientError(str(exc)) from exc
         resp = self._request("GET", f"/albums/{album_id}")
         self._handle_response_error(resp, f"fetching album {album_id}")
         try:
@@ -338,6 +343,10 @@ class ImmichClient:
         self, asset_id: str, size: str = "thumbnail"
     ) -> tuple[bytes, str]:
         """Fetch an asset thumbnail or preview image bytes and content-type."""
+        try:
+            asset_id = validate_safe_path_id(asset_id, "asset ID")
+        except ValueError as exc:
+            raise ImmichClientError(str(exc)) from exc
         resp = self._request(
             "GET",
             f"/assets/{asset_id}/thumbnail",
@@ -346,13 +355,17 @@ class ImmichClient:
             timeout=30.0,
         )
         self._handle_response_error(resp, f"fetching thumbnail for asset {asset_id}")
-        content_type = resp.headers.get("content-type", "image/webp").split(";")[0].strip()
+        content_type = sanitize_image_mime(resp.headers.get("content-type"), default="image/webp")
         return resp.content, content_type
 
     def download_asset_bytes(
         self, asset_id: str, quality: str = "original"
     ) -> tuple[bytes, str]:
         """Download an asset as the original binary (default) or an Immich preview."""
+        try:
+            asset_id = validate_safe_path_id(asset_id, "asset ID")
+        except ValueError as exc:
+            raise ImmichClientError(str(exc)) from exc
         if (quality or "original").lower() == "original":
             resp = self._request(
                 "GET",

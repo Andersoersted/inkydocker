@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from io import BytesIO
 import re
+import secrets
 from typing import Any
 
 from flask import Blueprint, Response, jsonify, request, send_file
@@ -29,6 +30,7 @@ from backend.services.image_processing import prepare_image_for_device
 from backend.services.photo_frames import encode_frame, frame_mime, supports_inks
 from backend.services.node_discovery import discovery_registry, scan_mdns, scan_subnet
 from backend.services.time_helpers import utcnow
+from backend.services.url_safety import sanitize_image_mime
 
 devices_bp = Blueprint("api_devices", __name__, url_prefix="/api/v1/devices")
 
@@ -180,10 +182,17 @@ def announce_node():
         or data.get("pairing_token")
         or ""
     ).strip()
-    token_valid = bool(settings.pairing_token) and provided_token == settings.pairing_token
+    token_valid = bool(settings.pairing_token) and secrets.compare_digest(
+        provided_token.encode(), settings.pairing_token.encode()
+    )
 
     raw_address = str(data.get("address") or "").strip()
-    port = data.get("port", 5000)
+    try:
+        port = int(data.get("port", 5000))
+        if not 1 <= port <= 65535:
+            raise ValueError("out of range")
+    except (TypeError, ValueError):
+        return jsonify({"error": "Invalid port"}), 400
     if not raw_address:
         remote_ip = (
             request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
@@ -192,7 +201,7 @@ def announce_node():
         )
         if not remote_ip:
             return jsonify({"error": "Could not determine node address"}), 400
-        raw_address = f"{remote_ip}:{port}" if int(port) != 80 else remote_ip
+        raw_address = f"{remote_ip}:{port}" if port != 80 else remote_ip
 
     node_id = str(data.get("node_id") or "").strip() or None
     hostname = str(data.get("hostname") or "").strip() or None
@@ -627,8 +636,8 @@ def node_preview(device_id: int):
         )
         return Response(
             img_bytes,
-            mimetype=content_type,
-            headers={"Cache-Control": "no-store, max-age=0"},
+            mimetype=sanitize_image_mime(content_type, default="image/png"),
+            headers={"Cache-Control": "no-store, max-age=0", "X-Content-Type-Options": "nosniff"},
         )
     except DeviceCommunicationError as exc:
         return jsonify({"error": str(exc)}), 502
@@ -721,6 +730,7 @@ def quick_upload_to_node(device_id: int):
     device.online = True
     device.last_seen_at = now
     device.last_sent_at = now
+    device.last_sent_content_id = None
     history = SendHistory(
         content_id=None,
         device_id=device.id,

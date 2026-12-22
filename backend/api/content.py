@@ -36,6 +36,7 @@ from backend.services.photo_frames import DEFAULT_PROFILE, PROFILES, frame_mime,
 from backend.services.path_helpers import safe_file_path, thumb_path_for
 from backend.services.providers import WIDGET_TYPES, capture_webpage_screenshot, render_widget
 from backend.services.time_helpers import utcnow
+from backend.services.url_safety import validate_external_url
 
 content_bp = Blueprint("api_content", __name__)
 
@@ -173,6 +174,10 @@ def create_webpage():
     url = (data.get("url") or "").strip()
     if not title or not url:
         return jsonify({"error": "title and url are required"}), 400
+    try:
+        url = validate_external_url(url)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
     settings = AppSettings.get_singleton()
     filename = f"webpage_{uuid.uuid4().hex[:10]}.jpg"
@@ -265,7 +270,10 @@ def update_content(content_id: int):
         tags = data["tags"]
         item.tags = ", ".join(tags) if isinstance(tags, list) else str(tags)
     if "source_url" in data and item.kind == "webpage":
-        item.source_url = str(data["source_url"]).strip()
+        try:
+            item.source_url = validate_external_url(str(data["source_url"]).strip())
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
     if "widget_config" in data and item.kind == "widget":
         item.widget_config = data["widget_config"] or {}
 
@@ -361,7 +369,12 @@ def content_crop(content_id: int):
     data = request.get_json(silent=True) or {}
     device_id = data.get("device_id")
     if device_id is not None:
-        device_id = int(device_id)
+        if isinstance(device_id, bool):
+            return jsonify({"error": "Invalid device_id"}), 400
+        try:
+            device_id = int(device_id)
+        except (TypeError, ValueError):
+            return jsonify({"error": "Invalid device_id"}), 400
 
     crop = db.session.scalars(
         db.select(CropConfig).filter_by(content_id=content_id, device_id=device_id)
@@ -462,9 +475,12 @@ def send_content(content_id: int):
 
     data = request.get_json(silent=True) or {}
     device_id = data.get("device_id")
-    if not device_id:
+    if not device_id or isinstance(device_id, bool):
         return jsonify({"error": "device_id is required"}), 400
-    device = db.session.get(Device, int(device_id))
+    try:
+        device = db.session.get(Device, int(device_id))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Invalid device_id"}), 400
     if not device:
         return jsonify({"error": "Device not found"}), 404
 
@@ -518,5 +534,5 @@ def serve_thumbnail(filename: str):
             return send_from_directory(media_folder, filename)
 
     response = send_from_directory(thumb_folder, thumb_name)
-    response.headers["Cache-Control"] = "public, max-age=86400"
+    response.headers["Cache-Control"] = "private, max-age=86400"
     return response

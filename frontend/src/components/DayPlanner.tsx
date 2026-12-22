@@ -2,9 +2,12 @@ import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight, GripVertical, Images, Library, Plus, Repeat } from 'lucide-react'
 import { useSlotSwap } from './useSlotSwap'
-import { api, type DayPlan, type Device, type LocalAlbum, type PlanSlot, type ScheduleRule } from '../api/client'
+import { api, type DayPlan, type Device, type PlanSlot, type ScheduleRule } from '../api/client'
 import { albumLabel, useImmichAlbums } from './ImmichAlbums'
-import { albumChoice, PlannerLibrary, plannerDragType } from './PlannerLibrary'
+import type { ScheduleTarget } from '../App'
+import { Notice, useFeedback } from './Feedback'
+import { zoneHint } from '../api/time'
+import { albumChoice, itemChoice, PlannerLibrary, plannerDragType } from './PlannerLibrary'
 import { cadence, dateLabel, dayNames, PlanEditor, weekday, type Edit } from './PlanEditor'
 
 type View = 'Day' | 'Week' | 'Month'
@@ -30,6 +33,14 @@ function defaultStart(day: string, now: string, slots: PlanSlot[]) {
   return '09:30'
 }
 
+function repeatLabel(weekdays: number[]) {
+  if (weekdays.length === 7) return 'Repeats every day'
+  const sorted = [...weekdays].sort((a, b) => a - b)
+  if (sorted.join(',') === '0,1,2,3,4') return 'Repeats weekdays'
+  if (sorted.join(',') === '5,6') return 'Repeats weekends'
+  return 'Repeats ' + sorted.map(d => dayNames[d].slice(0, 3)).join(', ')
+}
+
 function advancedTime(rule: ScheduleRule, date: string) {
   if (!rule.enabled) return null
   const block = rule.time_block
@@ -39,6 +50,15 @@ function advancedTime(rule: ScheduleRule, date: string) {
   if (date === next || rule.rule_type === 'daily' || (rule.rule_type === 'weekly' && weekday(next) === weekday(date))) {
     return rule.next_run_at.slice(11, 16)
   }
+  if (rule.rule_type === 'monthly') {
+    const startDay = Number(next.slice(8, 10))
+    const year = Number(date.slice(0, 4))
+    const month = Number(date.slice(5, 7))
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate()
+    if (Number(date.slice(8, 10)) === Math.min(startDay, lastDay)) {
+      return rule.next_run_at.slice(11, 16)
+    }
+  }
   return rule.first_runs?.find(run => run.startsWith(date))?.slice(11, 16) ?? null
 }
 
@@ -46,15 +66,18 @@ interface Props {
   devices: Device[]
   displayId?: number
   onSelectDisplay: (id: number) => void
-  initialAlbum?: LocalAlbum
-  onAlbumHandled: () => void
+  initialTarget?: ScheduleTarget
+  onOpenNew: (target: ScheduleTarget) => void
+  onTargetHandled: () => void
   onOpenAdd: () => void
   onChanged: () => void
   onAdvanced: () => void
   schedules: ScheduleRule[]
 }
 
-export function DayPlanner({ devices, displayId, onSelectDisplay, initialAlbum, onAlbumHandled, onOpenAdd, onChanged, onAdvanced, schedules }: Props) {
+export function DayPlanner({ devices, displayId, onSelectDisplay, initialTarget, onTargetHandled, onOpenNew, onOpenAdd, onChanged, onAdvanced, schedules }: Props) {
+  const feedback = useFeedback()
+  const [shortcut, setShortcut] = useState<ScheduleTarget>()
   const [cursor, setCursor] = useState('')
   const [view, setView] = useState<View>('Day')
   const [edit, setEdit] = useState<Edit>()
@@ -88,22 +111,28 @@ export function DayPlanner({ devices, displayId, onSelectDisplay, initialAlbum, 
   }
 
   useEffect(() => {
-    if (!initialAlbum || !data || !device) return
+    if (!initialTarget || !data || !device) return
+    const { album, item } = initialTarget
+    if (!album && !item) return
+    setShortcut(initialTarget)
     const id = data.days[date]
     const plan = id ? data.plans[id] : undefined
     setEdit({ kind: 'slot', plan, date, index: -1, slot: {
-      ...albumChoice(initialAlbum, lookup.data ?? []), start: defaultStart(date, data.now, plan?.slots ?? []),
+      ...(album ? albumChoice(album, lookup.data ?? []) : itemChoice(item!)), start: defaultStart(date, data.now, plan?.slots ?? []),
     } })
-    onAlbumHandled()
-  }, [initialAlbum, data, date, device, lookup.data, onAlbumHandled])
+    onTargetHandled()
+  }, [initialTarget, data, date, device, lookup.data, onTargetHandled])
 
   const plan = getPlan(date)
   const swap = useSlotSwap(device?.id, date, plan)
+  if (!device && devices.length) return null
   if (!device) return <p className="text-sm text-stone-600">Add a display to start planning.</p>
-  if (!data) return <p role="status" className="p-5 text-sm text-stone-600">{calendar.isError
-    ? <button type="button" onClick={() => calendar.refetch()}>Couldn’t load the plan. Try again</button> : 'Loading schedule…'}</p>
+  if (!data) return calendar.isError
+    ? <Notice error retry={() => calendar.refetch()}>Could not load the plan.</Notice>
+    : <p role="status" className="p-5 text-sm text-stone-600">Loading schedule…</p>
 
   const now = data.now
+  function closeEditor() { setShortcut(undefined); setEdit(undefined) }
   const slots = plan?.slots ?? []
   const rules = schedules.filter(r => r.device_id === device.id)
   const legacy = (day: string) => rules.flatMap(rule => {
@@ -180,7 +209,7 @@ export function DayPlanner({ devices, displayId, onSelectDisplay, initialAlbum, 
         <h1 className="text-xl font-semibold">Schedule</h1>
         <span className="text-stone-400">/</span>
         {devices.length === 1 ? <span className="truncate text-base text-stone-600">{device.friendly_name}</span>
-          : <select aria-label="Target display" value={device.id} className="max-w-48 rounded-lg bg-surface p-2 text-sm"
+          : <select aria-label="Target display" value={device.id} className="min-w-0 max-w-48 truncate rounded-lg bg-surface p-2 text-sm"
               onChange={e => onSelectDisplay(Number(e.target.value))}>
               {devices.map(d => <option value={d.id} key={d.id}>{d.friendly_name}</option>)}
             </select>}
@@ -196,7 +225,7 @@ export function DayPlanner({ devices, displayId, onSelectDisplay, initialAlbum, 
     </div>
     <div className="grid items-start gap-5 md:grid-cols-[minmax(240px,27%)_minmax(0,1fr)]">
       <div ref={library} className={libraryOpen ? 'scroll-mt-44' : 'hidden md:block'}>
-        {lookup.isError && <p role="alert" className="text-sm text-red-700">Couldn’t load albums.</p>}
+        {lookup.isError && <Notice error retry={() => lookup.refetch()}>Could not load albums.</Notice>}
         <PlannerLibrary albums={albums} onAdd={onOpenAdd} onPick={source => pick(source)}
           onDrag={source => { drag.current = source; setHot('') }} />
       </div>
@@ -205,6 +234,7 @@ export function DayPlanner({ devices, displayId, onSelectDisplay, initialAlbum, 
           <button type="button" className="gallery-action" aria-label={'Previous ' + view.toLowerCase()} onClick={() => move(-1)}><ChevronLeft size={18}/></button>
           <button type="button" className="gallery-action" aria-label={'Next ' + view.toLowerCase()} onClick={() => move(1)}><ChevronRight size={18}/></button>
           <h2 aria-live="polite" className="mr-auto text-base font-semibold sm:ml-2 sm:text-xl">{heading}</h2>
+          {zoneHint(data.timezone) && <span className="text-xs text-stone-500">{data.timezone}</span>}
           {date !== today && <button type="button" onClick={() => setCursor('')} className="min-h-10 px-2 text-sm text-action">Today</button>}
         </div>
         {view === 'Day' && <>
@@ -228,7 +258,13 @@ export function DayPlanner({ devices, displayId, onSelectDisplay, initialAlbum, 
                   {row.slot.thumbnail ? <img alt="" draggable={false} src={row.slot.thumbnail} className="h-10 w-14 rounded-lg object-cover sm:h-12 sm:w-20" /> : <Images size={22} />}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">{row.slot.title}</span>
-                    {row.slot.minutes && <span className="block text-xs text-stone-500 sm:text-sm">Every {cadence(row.slot.minutes)} · {row.slot.order === 'shuffle' ? 'Shuffle' : 'Numeric'}</span>}
+                    {row.slot.minutes && (
+                      <span className="block text-xs text-stone-500 sm:text-sm">
+                        {row.slot.album || row.slot.playlist_all || Array.isArray(row.slot.photo_ids)
+                          ? `Every ${cadence(row.slot.minutes)} · ${row.slot.order === 'shuffle' ? 'Shuffle' : 'Numeric'}`
+                          : `Refresh every ${cadence(row.slot.minutes)}`}
+                      </span>
+                    )}
                     {row.slot.error && <span className="block text-xs text-amber-700">{row.slot.error}</span>}
                   </span>
                   {slots.length > 1
@@ -254,6 +290,7 @@ export function DayPlanner({ devices, displayId, onSelectDisplay, initialAlbum, 
             {swap.last ? <span role="status" className="text-stone-500">Swapped {swap.last.times.join(' ↔ ')} · <button type="button" onClick={swap.undo} className="font-medium text-action">Undo</button>
               <button type="button" onClick={swap.dismiss} aria-label="Dismiss" className="ml-2 p-1">×</button></span>
               : exception(date) ? <span className="text-stone-500">{short(date)} only · <button type="button" className="text-action" onClick={() => setEdit({kind:'restore',date,plan})}>Restore usual plan</button></span>
+              : plan?.weekdays.length ? <span className="text-stone-500">{repeatLabel(plan.weekdays)} · Edits apply to {short(date)} only.</span>
               : <span className="text-stone-500">Edits apply to {short(date)} only.</span>}
             {(!!slots.length || exception(date)) && <button type="button" onClick={() => setEdit({kind:'repeat',date,plan})}
               className="flex min-h-10 items-center gap-1.5 font-medium text-action"><Repeat size={16}/>{slots.length ? 'Repeat weekly' : 'Clear weekdays…'}</button>}
@@ -296,12 +333,18 @@ export function DayPlanner({ devices, displayId, onSelectDisplay, initialAlbum, 
         </>}
       </div>
     </div>
-    {edit && <PlanEditor edit={edit} deviceId={device.id} now={now} zone={data.timezone} onClose={() => setEdit(undefined)}
-      onSaved={() => {
-        setEdit(undefined)
+    {feedback.toast}
+    {edit && <PlanEditor edit={edit} device={device} now={now} zone={data.timezone} onClose={closeEditor}
+      onAdvanced={shortcut ? start => {
+        closeEditor()
+        onOpenNew({ ...shortcut, start })
+      } : undefined}
+      onSaved={repeated => {
+        closeEditor()
         setLibraryOpen(false)
         setCursor(edit.date)
         if (edit.kind === 'repeat') setView('Week')
+        feedback.success((repeated || edit.kind === 'repeat' ? 'Weekly plan updated for ' : 'Day plan updated for ') + device.friendly_name)
         onChanged()
       }}/>}
   </section>

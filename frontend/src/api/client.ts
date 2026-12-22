@@ -127,7 +127,12 @@ export interface PlanSlot {
   title: string
   thumbnail: string | null
   content_id: number | null
+  kind?: 'photo' | 'webpage' | 'widget' | null
   album: string | null
+  photo_ids?: number[] | null
+  playlist_all?: boolean
+  playlist_tag?: string | null
+  playlist_favorites_only?: boolean
   minutes: number | null
   order: 'numeric' | 'shuffle' | null
   error?: string | null
@@ -157,6 +162,7 @@ export interface ScheduleRule {
   content_kind: string | null
   content_thumbnail: string | null
   rule_type: 'once' | 'daily' | 'weekly' | 'monthly' | 'interval' | 'playlist'
+  playlist_order?: 'numeric' | 'shuffle' | null
   playlist_content_ids: number[] | null
   time_block: { first_date: string; start: string; end: string; days: number[] } | null
   first_runs?: string[]
@@ -172,7 +178,7 @@ export interface ScheduleRule {
   last_message: string | null
 }
 
-export type UpcomingRun = Pick<ScheduleRule, 'device_id' | 'name' | 'next_run_at'>
+export type UpcomingRun = Pick<ScheduleRule, 'device_id' | 'name' | 'next_run_at'> & { timezone?: string }
 
 export interface AppSettings {
   browserless_url: string
@@ -468,8 +474,8 @@ export const api = {
   }) => request<{ saved: boolean; plan_id: number | null }>(`/api/v1/schedules/plan/${device}`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes),
   }),
-  listSchedules: () => request<{ schedules: ScheduleRule[] }>('/api/v1/schedules'),
-  upcomingRuns: () => request<{ runs: UpcomingRun[] }>('/api/v1/schedules/upcoming'),
+  listSchedules: () => request<{ schedules: ScheduleRule[]; timezone?: string }>('/api/v1/schedules'),
+  upcomingRuns: () => request<{ runs: UpcomingRun[]; timezone?: string }>('/api/v1/schedules/upcoming'),
   createSchedule: (payload: Record<string, unknown>) =>
     request<{ schedule: ScheduleRule }>('/api/v1/schedules', {
       method: 'POST',

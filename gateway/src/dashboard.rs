@@ -1,5 +1,6 @@
 //! Optional HTTP Basic authentication for self-hosted dashboard deployments.
 //! When disabled the external reverse proxy should protect the same routes.
+use crate::security::{AuthLimiter, client_ip};
 use axum::{
     extract::{Request, State},
     http::{Method, StatusCode, header},
@@ -57,19 +58,41 @@ fn public(method: &Method, path: &str) -> bool {
     }
 }
 
+#[derive(Clone)]
+pub(super) struct AuthState {
+    pub(super) credentials: Option<Credentials>,
+    pub(super) limiter: AuthLimiter,
+}
+
 pub(super) async fn authorize(
-    State(auth): State<Option<Credentials>>,
+    State(auth): State<AuthState>,
     mut req: Request,
     next: Next,
 ) -> Response {
-    if let Some(auth) = auth {
+    if let Some(credentials) = auth.credentials {
         let header = req.headers_mut().remove(header::AUTHORIZATION);
         if !public(req.method(), req.uri().path()) {
+            let ip = client_ip(&req);
+            if let Some(wait) = auth.limiter.retry_after(ip) {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    [
+                        (header::RETRY_AFTER, wait.to_string()),
+                        (header::CACHE_CONTROL, "no-store".to_string()),
+                    ],
+                )
+                    .into_response();
+            }
             let valid = header
                 .as_ref()
                 .and_then(|v| v.to_str().ok())
-                .is_some_and(|v| auth.accepts(v));
+                .is_some_and(|v| credentials.accepts(v));
             if !valid {
+                // Only count attempts that actually presented credentials so
+                // browsers prompting for Basic Auth on first load aren't penalized.
+                if header.is_some() {
+                    auth.limiter.record_failure(ip);
+                }
                 return (
                     StatusCode::UNAUTHORIZED,
                     [

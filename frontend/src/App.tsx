@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CalendarDays, Images, Monitor, Settings2 } from 'lucide-react'
 import { api, type ContentItem, type LocalAlbum } from './api/client'
 import { useDashboardEvents } from './api/events'
 import { AddContentModal } from './components/AddContentModal'
 import { CropStudioModal } from './components/CropStudioModal'
+import { Notice, useFeedback } from './components/Feedback'
 import { ScheduleModal } from './components/ScheduleModal'
 import { DisplaysPage } from './pages/DisplaysPage'
 import { LibraryPage } from './pages/LibraryPage'
@@ -12,20 +13,21 @@ import { SchedulePage } from './pages/SchedulePage'
 import { SettingsPage } from './pages/SettingsPage'
 
 type Page = 'library' | 'schedule' | 'displays' | 'settings'
-type ScheduleTarget = { deviceId?: number; item?: ContentItem }
+export type ScheduleTarget = { item?: ContentItem; album?: LocalAlbum; start?: string }
 
 export default function App() {
   const queryClient = useQueryClient()
   const live = useDashboardEvents()
-  const [{ page, deviceId }, setRoute] = useState<{ page: Page; deviceId?: number }>({
-    page: window.location.hash === '#schedule' ? 'schedule' : 'library',
-  })
+  const scheduleFeedback = useFeedback()
+  const [page, setPage] = useState<Page>(window.location.hash === '#schedule' ? 'schedule' : 'library')
+  const [startInRoom, setStartInRoom] = useState(false)
+  const libraryPosition = useRef({ search: '', kind: 'all', favorite: false, album: '', page: 1, scroll: 0 })
   const [selectedDeviceId, setSelectedDeviceId] = useState<number | null>(null)
 
   const [showAddModal, setShowAddModal] = useState(false)
   const [cropItem, setCropItem] = useState<ContentItem | null>(null)
   const [scheduleTarget, setScheduleTarget] = useState<ScheduleTarget>()
-  const [planAlbum, setPlanAlbum] = useState<LocalAlbum>()
+  const [planTarget, setPlanTarget] = useState<ScheduleTarget>()
 
   const devicesQuery = useQuery({
     queryKey: ['devices'],
@@ -54,18 +56,24 @@ export default function App() {
   }, [live, aiStatus?.processed, queryClient])
   const schedulesQuery = useQuery({
     queryKey: ['schedules'],
-    queryFn: () => api.listSchedules().then((r) => r.schedules),
+    queryFn: api.listSchedules,
     enabled: page === 'schedule',
   })
 
   const devices = devicesQuery.data ?? []
-  const schedules = schedulesQuery.data ?? []
-  const activeDeviceId = devices.some(d => d.id === selectedDeviceId) ? selectedDeviceId : devices[0]?.id ?? null
+  // Only default on first use. A disappearing selection must never silently retarget a send.
+  const activeDeviceId = selectedDeviceId ?? devices[0]?.id ?? null
+  const missing = activeDeviceId !== null && devicesQuery.isSuccess && !devices.some(d => d.id === activeDeviceId)
+  useEffect(() => {
+    if (selectedDeviceId === null && activeDeviceId !== null) setSelectedDeviceId(activeDeviceId)
+  }, [activeDeviceId, selectedDeviceId])
 
-  function navigate(page: Page, deviceId?: number) {
-    if (page !== 'schedule') setPlanAlbum(undefined)
-    if (page === 'library' && deviceId) setSelectedDeviceId(deviceId)
-    setRoute({ page, deviceId })
+  function navigate(next: Page, deviceId?: number, target?: ScheduleTarget) {
+    scheduleFeedback.clear()
+    if (deviceId) setSelectedDeviceId(deviceId)
+    setStartInRoom(next === 'library' && !!deviceId)
+    setPlanTarget(target)
+    setPage(next)
     window.scrollTo(0, 0)
   }
 
@@ -110,39 +118,52 @@ export default function App() {
 
       {/* Main Content */}
       <main className="mx-auto max-w-7xl px-3 py-4 sm:px-6 sm:py-7">
+        {page !== 'settings' && devicesQuery.isPending &&
+          <p role="status" className="mb-4 text-sm text-stone-600">Loading displays…</p>}
+        {devicesQuery.isError && <Notice error retry={() => devicesQuery.refetch()}>Could not load displays.</Notice>}
+        {missing && <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 text-sm text-amber-800">
+          The selected display is no longer available.
+          {!!devices.length && <select aria-label="Choose another display" className="control" value=""
+            onChange={event => setSelectedDeviceId(Number(event.target.value))}>
+            <option disabled value="">Choose another display</option>
+            {devices.map(d => <option value={d.id} key={d.id}>{d.friendly_name}</option>)}
+          </select>}
+        </div>}
         {page === 'library' && (
           <LibraryPage
-            key={deviceId ?? 'all'}
-            startInRoom={!!deviceId}
+            displaysLoaded={!!devicesQuery.data}
+            position={libraryPosition}
+            startInRoom={startInRoom}
             devices={devices}
             selectedDeviceId={activeDeviceId}
             onSelectDevice={setSelectedDeviceId}
             onOpenAdd={() => setShowAddModal(true)}
             onOpenCrop={(item) => setCropItem(item)}
-            onRotateAlbum={album => {
-              setPlanAlbum(album)
-              navigate('schedule', activeDeviceId ?? undefined)
-            }}
+            onRotateAlbum={album => navigate('schedule', activeDeviceId ?? undefined, { album })}
             onGoToDisplays={() => navigate('displays')}
             onGoToSchedule={id => navigate('schedule', id)}
             onRefreshAll={() => invalidate('immich-subscriptions', 'content', 'ai-status')}
           />
         )}
-        {page === 'schedule' && (
+        {page === 'schedule' && scheduleFeedback.toast}
+        {page === 'schedule' && devicesQuery.data && (
           <SchedulePage
-            key={deviceId ?? 'all'}
             devices={devices}
-            initialDeviceId={deviceId ?? activeDeviceId ?? undefined}
-            initialAlbum={planAlbum}
-            onAlbumHandled={() => setPlanAlbum(undefined)}
+            displayId={activeDeviceId ?? undefined}
+            onSelectDisplay={setSelectedDeviceId}
+            initialTarget={planTarget}
+            onTargetHandled={() => setPlanTarget(undefined)}
             onOpenAdd={() => setShowAddModal(true)}
-            schedules={schedules}
-            onOpenNew={id => setScheduleTarget({ deviceId: id })}
+            schedules={schedulesQuery.data?.schedules ?? []}
+            loading={schedulesQuery.isPending}
+            zone={schedulesQuery.data?.timezone}
+            retry={schedulesQuery.isError ? () => schedulesQuery.refetch() : undefined}
+            onOpenNew={setScheduleTarget}
             onChanged={() => invalidate('schedules', 'devices')}
           />
         )}
-        {page === 'displays' && (
-          <DisplaysPage devices={devices} onChanged={() => invalidate('devices')}
+        {page === 'displays' && devicesQuery.data && (
+          <DisplaysPage devices={devices} onSelectDisplay={setSelectedDeviceId} onChanged={() => invalidate('devices')}
             onChooseContent={id => navigate('library', id)}
             onViewSchedule={id => navigate('schedule', id)} />
         )}
@@ -161,13 +182,13 @@ export default function App() {
         <CropStudioModal
           item={cropQuery.data ?? cropItem}
           devices={devices}
-          initialDeviceId={activeDeviceId}
+          deviceId={activeDeviceId} onSelectDisplay={setSelectedDeviceId}
           onClose={() => setCropItem(null)}
           onUpdated={savedDeviceId => {
             if (savedDeviceId) setSelectedDeviceId(savedDeviceId)
             invalidate('content', 'devices', 'ai-status')
           }}
-          onSchedule={(item, deviceId) => setScheduleTarget({ item, deviceId })}
+          onSchedule={(item, id) => navigate('schedule', id, { item })}
         />
       )}
 
@@ -175,9 +196,16 @@ export default function App() {
         <ScheduleModal
           devices={devices}
           preselectedItem={scheduleTarget.item}
-          preselectedDeviceId={scheduleTarget.deviceId ?? activeDeviceId}
+          preselectedAlbum={scheduleTarget.album}
+          start={scheduleTarget.start}
+          zone={schedulesQuery.data?.timezone}
+          deviceId={activeDeviceId}
+          onSelectDisplay={setSelectedDeviceId}
           onClose={() => setScheduleTarget(undefined)}
-          onCreated={() => invalidate('schedules')}
+          onCreated={() => {
+            invalidate('schedules')
+            scheduleFeedback.success('Advanced schedule created')
+          }}
         />
       )}
     </div>

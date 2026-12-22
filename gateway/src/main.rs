@@ -2,6 +2,8 @@
 //! Unix socket, keeping device sockets and dashboard streams off its threads.
 mod dashboard;
 mod device;
+mod security;
+mod static_files;
 #[cfg(test)]
 mod tests;
 
@@ -19,12 +21,22 @@ use axum::{
 use futures_util::StreamExt;
 use inky_protocol::{CONNECT_PATH, MAX_TEXT, PAIR_PATH};
 use serde::{Deserialize, Serialize};
-use std::{convert::Infallible, env, os::unix::fs::FileTypeExt, path::PathBuf, time::Duration};
+use std::{
+    convert::Infallible,
+    env,
+    net::SocketAddr,
+    os::unix::fs::FileTypeExt,
+    path::PathBuf,
+    time::Duration,
+};
 use tokio::{
     net::{TcpListener, UnixDatagram},
     sync::broadcast,
 };
 use tokio_stream::wrappers::BroadcastStream;
+use tower_http::{compression::CompressionLayer, limit::RequestBodyLimitLayer};
+
+const DEFAULT_MAX_BODY_BYTES: usize = 50 * 1024 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct Change {
@@ -41,6 +53,9 @@ struct Hub {
     secret: HeaderValue,
     changes: broadcast::Sender<Change>,
     auth: Option<dashboard::Credentials>,
+    limiter: security::AuthLimiter,
+    statics: static_files::StaticRoots,
+    max_body_bytes: usize,
 }
 
 impl Hub {
@@ -57,10 +72,18 @@ impl Hub {
             secret,
             changes: broadcast::channel(128).0,
             auth: None,
+            limiter: security::AuthLimiter::new(10, Duration::from_secs(60)),
+            statics: static_files::StaticRoots::default(),
+            max_body_bytes: DEFAULT_MAX_BODY_BYTES,
         })
     }
 
     fn router(self) -> Router {
+        let auth_state = dashboard::AuthState {
+            credentials: self.auth.clone(),
+            limiter: self.limiter.clone(),
+        };
+        let max_body = self.max_body_bytes;
         Router::new()
             .route(
                 PAIR_PATH,
@@ -69,10 +92,17 @@ impl Hub {
             .route(CONNECT_PATH, get(device::connect))
             .route("/api/v1/events", get(events))
             .fallback(proxy)
+            .layer(RequestBodyLimitLayer::new(max_body))
+            .layer(CompressionLayer::new())
             .layer(axum::middleware::from_fn_with_state(
-                self.auth.clone(),
+                auth_state,
                 dashboard::authorize,
             ))
+            .layer(axum::middleware::from_fn(security::html_csp))
+            .layer(security::permissions_policy_layer())
+            .layer(security::referrer_policy_layer())
+            .layer(security::frame_options_layer())
+            .layer(security::nosniff_layer())
             .with_state(self)
     }
 }
@@ -142,6 +172,22 @@ async fn proxy(State(hub): State<Hub>, request: Request) -> Result<Response, Sta
     if !path.starts_with('/') || path.starts_with("/api/v1/pi/internal/") {
         return Err(StatusCode::NOT_FOUND);
     }
+    if let Some(response) =
+        static_files::try_serve_thumbnail(&hub.statics, &parts.method, &parts.uri, &parts.headers)
+            .await
+    {
+        return Ok(response);
+    }
+    if let Some(response) =
+        static_files::try_serve_media(&hub.statics, &parts.method, &parts.uri, &parts.headers).await
+    {
+        return Ok(response);
+    }
+    if let Some(response) =
+        static_files::try_serve_spa(&hub.statics, &parts.method, &parts.uri, &parts.headers).await
+    {
+        return Ok(response);
+    }
     let body_present = parts.headers.contains_key(header::CONTENT_LENGTH)
         || parts.headers.contains_key(header::TRANSFER_ENCODING)
         || parts.version == axum::http::Version::HTTP_2;
@@ -163,6 +209,13 @@ async fn proxy(State(hub): State<Hub>, request: Request) -> Result<Response, Sta
         .map_err(|_| StatusCode::BAD_GATEWAY)
 }
 
+fn remove_stale_socket(path: &str) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_socket()) {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bind = env::var("INKY_BIND").unwrap_or_else(|_| "0.0.0.0:5001".into());
@@ -179,17 +232,39 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &env::var("INKY_DASHBOARD_USER").unwrap_or_default(),
         &env::var("INKY_DASHBOARD_PASSWORD").unwrap_or_default(),
     )?;
-    let listener = TcpListener::bind(bind).await?;
-    if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_socket()) {
-        std::fs::remove_file(&path)?;
+    hub.statics = static_files::StaticRoots::from_dirs(
+        env::var("INKY_FRONTEND_DIR")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from),
+        env::var("INKY_MEDIA_DIR")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from),
+        env::var("INKY_THUMBNAIL_DIR")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from),
+    );
+    if let Some(bytes) = env::var("INKY_MAX_BODY_BYTES")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&n| n >= MAX_TEXT)
+    {
+        hub.max_body_bytes = bytes;
     }
+    let listener = TcpListener::bind(bind).await?;
+    remove_stale_socket(&path)?;
     let events = UnixDatagram::bind(&path)?;
     tokio::spawn(notifications(events, hub.changes.clone()));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     // Closing SSE and WebSocket connections is deliberate on shutdown. Each
     // agent sends its last durable receipt when the container comes back.
+    let service = hub
+        .router()
+        .into_make_service_with_connect_info::<SocketAddr>();
     tokio::select! {
-        result = axum::serve(listener, hub.router()).into_future() => result?,
+        result = axum::serve(listener, service).into_future() => result?,
         _ = term.recv() => (),
         _ = tokio::signal::ctrl_c() => (),
     }

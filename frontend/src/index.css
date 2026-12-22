@@ -134,3 +134,43 @@
     .gallery-tile:not(:hover,:focus-within) .image-actions { opacity: 0; pointer-events: none; }
   }
 }
+
+@layer base {
+  html:has(dialog[open]) { overflow: hidden; }
+  dialog { overflow-wrap: anywhere; }
+  button:disabled { cursor: default; }
+}
+
+@layer components {
+  .control {
+    display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
+    min-width: 0; min-height: 2.5rem; padding: .5rem .85rem;
+    border: 1px solid var(--color-stone-200); border-radius: .65rem;
+    background: var(--color-surface); color: var(--color-stone-800);
+    font-size: .875rem; line-height: 1.3; font-weight: 500;
+  }
+  .control svg { width: 1rem; height: 1rem; flex-shrink: 0; }
+  .control:enabled:hover { background: var(--color-tint); }
+  .control.primary { background: var(--color-action); color: var(--color-on-action); border-color: transparent; }
+  .control.primary:enabled:hover { background: var(--color-action-hover); }
+  .control.danger { color: var(--color-red-700); border-color: var(--color-red-200); }
+  .control.danger:enabled:hover { background: var(--color-red-50); }
+  .control:disabled { opacity: .5; }
+  .switches { display: grid; gap: .25rem; padding: .25rem; border-radius: .875rem;
+    background: var(--color-surface); border: 1px solid var(--color-stone-200); }
+  .switches .control { padding: .5rem .25rem; border: 0; color: var(--color-stone-600); }
+  .switches .control[aria-pressed=true] { background: var(--color-tint); color: var(--color-action); font-weight: 600; }
+  .managed-frame .display-wall { padding: clamp(1.25rem, 3vw, 2.5rem); border-radius: 0; }
+  .managed-frame .display-frame { max-width: 36rem; padding: clamp(5px, .75vw, 12px); }
+  .managed-frame .display-wall > :only-child:not(.display-frame) { max-width: 28rem; }
+  @media (max-width: 40rem) {
+    .control { font-size: .8125rem; padding-inline: .5rem; }
+    .room-summary .display-wall { padding: 6px; border-radius: 8px; }
+    .room-summary .display-frame { max-width: 6rem; padding: 2px; }
+    .room-summary .display-wall > :only-child:not(.display-frame) { font-size: .6875rem; line-height: 1.2; }
+  }
+  @media (pointer:coarse) {
+    .control, dialog button, button.gallery-action, .switches button { min-height: 44px; }
+    dialog button:has(> svg:only-child) { min-width: 44px; }
+  }
+}

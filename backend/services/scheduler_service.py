@@ -26,6 +26,16 @@ from backend.services.time_helpers import compute_next_run, get_timezone, now_lo
 logger = logging.getLogger("inkydocker.scheduler")
 
 
+def _pick_shuffle_id(rule: ScheduleRule, ids: list[int]) -> int:
+    """Cycle through all available photo IDs without repeating until the full set is shown."""
+    pool = set(ids)
+    last = rule.last_playlist_content_id
+    remaining = pool.difference(rule.shuffle_seen or [])
+    if not remaining:
+        remaining = pool - {last} or pool
+    return random.choice(sorted(remaining))
+
+
 def _ordered_album(rule: ScheduleRule, stmt) -> ContentItem | None:
     # Stored filenames are generated. Sort the Immich originals, including
     # numbered names like IMG_2 and IMG_10, and resolve ties by stable local ID.
@@ -37,11 +47,7 @@ def _ordered_album(rule: ScheduleRule, stmt) -> ContentItem | None:
         return None
     last = rule.last_playlist_content_id
     if rule.playlist_order == "shuffle":
-        ids = {row.id for row in rows}
-        remaining = ids.difference(rule.shuffle_seen or [])
-        if not remaining:
-            remaining = ids - {last} or ids
-        chosen = random.choice(sorted(remaining))
+        chosen = _pick_shuffle_id(rule, [row.id for row in rows])
     else:
         def by_name(row):
             name = (row.original_filename or row.title).casefold()
@@ -78,7 +84,7 @@ def _pick_next_playlist_item(rule: ScheduleRule) -> ContentItem | None:
             ImmichAlbum.tag_name == tag, ImmichAlbum.enabled.is_(True)
         )
 
-    if rule.playlist_content_ids is None and not tag:
+    if rule.playlist_content_ids is None and not tag and rule.playlist_order != "shuffle":
         if rule.last_playlist_content_id is not None:
             stmt = stmt.order_by(ContentItem.id <= rule.last_playlist_content_id)
         return db.session.scalar(stmt.order_by(ContentItem.id).limit(1))
@@ -90,6 +96,9 @@ def _pick_next_playlist_item(rule: ScheduleRule) -> ContentItem | None:
         items = [item for item in items if any(t.casefold() == tag.casefold() for t in item.tag_list)]
     if not items:
         return None
+    if rule.playlist_order == "shuffle":
+        chosen_id = _pick_shuffle_id(rule, [item.id for item in items])
+        return next(item for item in items if item.id == chosen_id)
     if not rule.last_playlist_content_id:
         return items[0]
 
@@ -118,7 +127,12 @@ def _advance_rule(rule: ScheduleRule, now: datetime) -> None:
         rule.monthly_day = base.day
     if rule.rule_type in ("interval", "playlist"):
         step = timedelta(minutes=max(1, rule.interval_minutes or 60))
-        base += step * max(0, (now - base) // step)
+        if base.tzinfo is not None:
+            now_utc = now.astimezone(timezone.utc)
+            base_utc = base.astimezone(timezone.utc)
+            base = (base_utc + step * max(0, (now_utc - base_utc) // step)).astimezone(base.tzinfo)
+        else:
+            base += step * max(0, (now - base) // step)
     while True:
         upcoming = compute_next_run(base, rule.rule_type, rule.interval_minutes, rule.monthly_day)
         if upcoming is None:

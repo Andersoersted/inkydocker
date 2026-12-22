@@ -11,11 +11,35 @@ from backend.models import ContentItem, Device, ImmichAlbum, ScheduleRule
 from backend.services.day_plan import overlaps_advanced
 from backend.services.time_blocks import blocks_overlap, next_in_block, validate_block
 from backend.services.scheduler_service import execute_schedule_rule
-from backend.services.time_helpers import compute_next_run, first_runs_by_day, parse_iso_datetime
+from backend.services.time_helpers import compute_next_run, first_runs_by_day, get_timezone, parse_iso_datetime
 
 schedules_bp = Blueprint("api_schedules", __name__, url_prefix="/api/v1/schedules")
 
 VALID_RULE_TYPES = {"once", "daily", "weekly", "monthly", "interval", "playlist"}
+VALID_PLAYLIST_ORDERS = {"numeric", "shuffle"}
+
+
+def _parse_int_id(value, label: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"Invalid {label}")
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid {label}") from exc
+    if parsed <= 0:
+        raise ValueError(f"Invalid {label}")
+    return parsed
+
+
+def _parse_playlist_order(raw, rule_type: str) -> str | None:
+    if raw is None or raw == "":
+        return None
+    if rule_type != "playlist":
+        raise ValueError("playlist_order is only valid for photo rotation rules")
+    order = str(raw).strip().lower()
+    if order not in VALID_PLAYLIST_ORDERS:
+        raise ValueError("Choose numeric order or shuffle")
+    return order
 
 
 def _set_timing(rule: ScheduleRule, data: dict) -> None:
@@ -83,7 +107,7 @@ def list_schedules():
                 parse_iso_datetime(rule.next_run_at), rule.rule_type, rule.interval_minutes, rule.time_block
             )
         schedules.append(data)
-    return jsonify({"schedules": schedules}), 200
+    return jsonify({"schedules": schedules, "timezone": str(get_timezone())}), 200
 
 
 @schedules_bp.get("/upcoming")
@@ -99,7 +123,7 @@ def upcoming_runs():
         # Compare instants even across a daylight-saving clock change.
         if device_id not in upcoming or run.timestamp() < upcoming[device_id][0].timestamp():
             upcoming[device_id] = (run, name)
-    return jsonify(runs=[
+    return jsonify(timezone=str(get_timezone()), runs=[
         dict(device_id=device_id, name=name, next_run_at=run.isoformat())
         for device_id, (run, name) in upcoming.items()
     ])
@@ -117,7 +141,11 @@ def create_schedule():
     if rule_type not in VALID_RULE_TYPES:
         return jsonify({"error": f"Invalid rule_type: {rule_type}"}), 400
 
-    device = db.session.get(Device, int(device_id))
+    try:
+        parsed_device_id = _parse_int_id(device_id, "device_id")
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    device = db.session.get(Device, parsed_device_id)
     if not device:
         return jsonify({"error": "Device not found"}), 404
 
@@ -126,7 +154,11 @@ def create_schedule():
     if rule_type != "playlist":
         if not content_id:
             return jsonify({"error": "content_id is required for non-playlist schedules"}), 400
-        content = db.session.get(ContentItem, int(content_id))
+        try:
+            parsed_content_id = _parse_int_id(content_id, "content_id")
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        content = db.session.get(ContentItem, parsed_content_id)
         if not content:
             return jsonify({"error": "Content item not found"}), 404
 
@@ -147,6 +179,11 @@ def create_schedule():
     else:
         default_name = "Photo rotation"
 
+    try:
+        playlist_order = _parse_playlist_order(data.get("playlist_order"), rule_type)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
     rule = ScheduleRule(
         name=(data.get("name") or default_name).strip(),
         device_id=device.id,
@@ -154,6 +191,7 @@ def create_schedule():
         rule_type=rule_type,
         immich_album_id=album_id or None,
         playlist_content_ids=data.get("playlist_content_ids"),
+        playlist_order=playlist_order,
         playlist_tag=None if album_id else (data.get("playlist_tag") or "").strip() or None,
         playlist_favorites_only=bool(data.get("playlist_favorites_only", False)),
         refresh_before_send=bool(data.get("refresh_before_send", True)),
@@ -179,7 +217,11 @@ def update_schedule(schedule_id: int):
     if "name" in data and str(data["name"]).strip():
         rule.name = str(data["name"]).strip()
     if "device_id" in data:
-        device = db.session.get(Device, int(data["device_id"]))
+        try:
+            parsed_device_id = _parse_int_id(data["device_id"], "device_id")
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        device = db.session.get(Device, parsed_device_id)
         if not device:
             return jsonify({"error": "Device not found"}), 404
         rule.device_id = device.id
@@ -187,7 +229,11 @@ def update_schedule(schedule_id: int):
         if data["content_id"] is None:
             rule.content_id = None
         else:
-            content = db.session.get(ContentItem, int(data["content_id"]))
+            try:
+                parsed_content_id = _parse_int_id(data["content_id"], "content_id")
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
+            content = db.session.get(ContentItem, parsed_content_id)
             if not content:
                 return jsonify({"error": "Content item not found"}), 404
             rule.content_id = content.id
@@ -196,11 +242,33 @@ def update_schedule(schedule_id: int):
         if rt not in VALID_RULE_TYPES:
             return jsonify({"error": f"Invalid rule_type: {rt}"}), 400
         rule.rule_type = rt
+        if rt != "playlist":
+            rule.playlist_order = None
+            rule.shuffle_seen = None
     if data.keys() & {"next_run_at", "interval_minutes", "time_block", "rule_type"}:
         try:
             _set_timing(rule, data)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
+    if "playlist_order" in data:
+        try:
+            new_order = _parse_playlist_order(data["playlist_order"], rule.rule_type)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        if new_order != rule.playlist_order:
+            rule.playlist_order = new_order
+            rule.shuffle_seen = None
+    if "immich_album_id" in data:
+        album_id = data["immich_album_id"]
+        if album_id:
+            album = db.session.scalar(
+                db.select(ImmichAlbum).filter_by(immich_album_id=album_id, enabled=True)
+            )
+            if rule.rule_type != "playlist" or not album:
+                return jsonify({"error": "Select an active Immich subscription for photo rotation"}), 400
+            rule.immich_album_id = album_id
+        else:
+            rule.immich_album_id = None
     if "playlist_content_ids" in data:
         rule.playlist_content_ids = data["playlist_content_ids"]
     if "playlist_tag" in data:

@@ -1,3 +1,4 @@
+import { Dialog } from './Dialog'
 import { useState, type DragEvent } from 'react'
 import { CloudSun, FileText, Globe, ImagePlus, Rss, Upload, X } from 'lucide-react'
 import { api } from '../api/client'
@@ -106,34 +107,34 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 p-4 backdrop-blur-xs">
+    <Dialog titleId="add-title" busy={busy} onClose={onClose} className="w-xl">
       <div className="max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-2xl bg-surface shadow-2xl">
         <div className="flex items-center justify-between border-b border-stone-200 px-6 py-4">
-          <h2 className="text-lg font-semibold text-stone-900">Add to Library</h2>
+          <h2 id="add-title" className="text-lg font-semibold text-stone-900">Add to Library</h2>
           <button
-            onClick={onClose}
+            aria-label="Close Add Content" disabled={busy} onClick={onClose}
             className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="flex gap-2 border-b border-stone-200 bg-stone-50 px-6 py-3">
+        <div className="grid grid-cols-3 gap-1 border-b border-stone-200 bg-stone-50 p-2 sm:p-3">
           {(
             [
-              ['photo', 'Upload Photos', ImagePlus],
-              ['webpage', 'Webpage Snapshot', Globe],
-              ['widget', 'Smart Widget', CloudSun],
+              ['photo', 'Photos', ImagePlus],
+              ['webpage', 'Webpages', Globe],
+              ['widget', 'Widgets', CloudSun],
             ] as const
           ).map(([key, label, Icon]) => (
             <button
-              key={key}
+              key={key} disabled={busy} aria-pressed={tab === key}
               type="button"
               onClick={() => {
                 setTab(key)
                 setError(null)
               }}
-              className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition ${
+              className={`flex flex-col items-center justify-center gap-1.5 rounded-xl px-1 py-2 text-xs sm:flex-row sm:text-sm font-medium transition ${
                 tab === key
                   ? 'bg-action text-on-action'
                   : 'text-stone-600 hover:bg-stone-200/70'
@@ -147,7 +148,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
 
         <div className="p-6">
           {error && (
-            <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
               {error}
             </div>
           )}
@@ -217,7 +218,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={onClose}
+                  disabled={busy} onClick={onClose}
                   className="rounded-xl px-4 py-2 text-sm text-stone-600 hover:bg-stone-100"
                 >
                   Cancel
@@ -361,7 +362,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={onClose}
+                  disabled={busy} onClick={onClose}
                   className="rounded-xl px-4 py-2 text-sm text-stone-600 hover:bg-stone-100"
                 >
                   Cancel
@@ -378,6 +379,6 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
           )}
         </div>
       </div>
-    </div>
+    </Dialog>
   )
 }

@@ -10,6 +10,9 @@ import httpx
 from PIL import Image, ImageDraw, ImageFont
 
 from backend.services.time_helpers import now_local
+from backend.services.url_safety import validate_external_url
+
+MAX_RSS_BYTES = 2 * 1024 * 1024
 
 WIDGET_TYPES = {
     "weather": {
@@ -275,10 +278,16 @@ def render_rss_widget(config: dict, size: tuple[int, int] = (800, 480)) -> Image
     error_msg: str | None = None
     if feed_url:
         try:
+            feed_url = validate_external_url(feed_url)
             with httpx.Client(timeout=10.0, follow_redirects=True) as client:
                 resp = client.get(feed_url, headers={"User-Agent": "InkyDocker/2.0"})
                 resp.raise_for_status()
-            root = ET.fromstring(resp.content)
+            if getattr(resp, "url", None):
+                validate_external_url(str(resp.url))
+            raw_xml = resp.content
+            if len(raw_xml) > MAX_RSS_BYTES:
+                raise ValueError("Feed response exceeds the 2 MiB safety limit.")
+            root = ET.fromstring(raw_xml)
             # Support both RSS (<item><title>) and Atom (<entry><title>)
             items = root.findall(".//item") or root.findall(".//{http://www.w3.org/2005/Atom}entry")
             for item in items[:max_items]:

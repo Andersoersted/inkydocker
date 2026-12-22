@@ -13,9 +13,16 @@ def main():
     os.umask(0o077)
     for folder in ("data/model_cache", "images/thumbnails"):
         Path(folder).mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, INKY_INTERNAL_TOKEN=secrets.token_hex(32),
-               INKY_BACKEND_SOCKET="/tmp/inky-backend.sock",
-               INKY_EVENTS_SOCKET="/tmp/inky-events.sock")
+    media_dir = os.environ.get("MEDIA_FOLDER", "/app/images")
+    env = dict(
+        os.environ,
+        INKY_INTERNAL_TOKEN=secrets.token_hex(32),
+        INKY_BACKEND_SOCKET="/tmp/inky-backend.sock",
+        INKY_EVENTS_SOCKET="/tmp/inky-events.sock",
+        INKY_FRONTEND_DIR=os.environ.get("FRONTEND_DIST_DIR", "/app/frontend/dist"),
+        INKY_MEDIA_DIR=media_dir,
+        INKY_THUMBNAIL_DIR=os.environ.get("THUMBNAIL_FOLDER", os.path.join(media_dir, "thumbnails")),
+    )
     children = []
 
     def stop(signum, frame):

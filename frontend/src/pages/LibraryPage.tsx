@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useConfirmation } from '../components/Dialog'
+import { useFeedback, Notice } from '../components/Feedback'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft, Check, CloudSun, Crop, Ellipsis, Globe, Heart, Image as ImageIcon, Plus, RefreshCw, Search, Send, Trash2,
@@ -10,7 +12,9 @@ import { DisplayWorkspace, PiStatus } from '../components/DisplayWorkspace'
 import { ContentPager, useContentPage } from '../components/ContentPage'
 
 interface LibraryPageProps {
+  position: React.RefObject<{ search: string; kind: string; favorite: boolean; album: string; page: number; scroll: number }>
   startInRoom: boolean
+  displaysLoaded: boolean
   devices: Device[]
   selectedDeviceId: number | null
   onSelectDevice: (id: number) => void
@@ -32,20 +36,21 @@ interface Focus {
 }
 
 export function LibraryPage({
-  devices, selectedDeviceId, onSelectDevice, onRotateAlbum, onOpenAdd, onOpenCrop, onGoToDisplays,
+  position, displaysLoaded, devices, selectedDeviceId, onSelectDevice, onRotateAlbum, onOpenAdd, onOpenCrop, onGoToDisplays,
   onGoToSchedule, onRefreshAll, startInRoom,
 }: LibraryPageProps) {
-  const [kindFilter, setKindFilter] = useState<(typeof kinds)[number][0]>('all')
-  const [favOnly, setFavOnly] = useState(false)
-  const [album, setAlbum] = useState('')
-  const [search, setSearch] = useState('')
+  const [kindFilter, setKindFilter] = useState(kinds.find(([kind]) => kind === position.current.kind)?.[0] ?? 'all')
+  const [favOnly, setFavOnly] = useState(position.current.favorite)
+  const [album, setAlbum] = useState(position.current.album)
+  const [search, setSearch] = useState(position.current.search)
+  const restore = useRef(startInRoom ? 0 : position.current.scroll)
+  const { ask, dialog } = useConfirmation()
+  const feedback = useFeedback()
   const [focus, setFocus] = useState<Focus | null>(startInRoom ? { fromRoom: true } : null)
   const [piId, setPiId] = useState<number>()
   const [moreId, setMoreId] = useState<number>()
   const [sendingId, setSendingId] = useState<number | null>(null)
-  const [toast, setToast] = useState<string | null>(null)
   const gridStart = useRef<HTMLDivElement>(null)
-  const toastTimer = useRef<number>(undefined)
   const client = useQueryClient()
   const albumQuery = useImmichAlbums()
   const albums = albumQuery.data ?? []
@@ -57,11 +62,12 @@ export function LibraryPage({
   const room = focus ? activeDevice : undefined
   const { data: runs } = useQuery({
     queryKey: ['schedules', 'upcoming'],
-    queryFn: () => api.upcomingRuns().then(r => r.runs),
+    queryFn: api.upcomingRuns,
+    select: data => data.runs.map(run => ({ ...run, timezone: data.timezone })),
     enabled: devices.length > 0 && !pi,
   })
-  const { items, pager, pending, error } = useContentPage({
-    kind: kindFilter, favorite: favOnly, album, search, perPage: 48, enabled: !pi,
+  const { items, pager, pending, error, retry } = useContentPage({
+    kind: kindFilter, favorite: favOnly, album, search, perPage: 48, enabled: !pi, initialPage: position.current.page,
   })
   const selection = useQuery({
     queryKey: ['content', 'item', focus?.itemId],
@@ -70,7 +76,27 @@ export function LibraryPage({
     retry: false,
   })
 
-  useEffect(() => () => window.clearTimeout(toastTimer.current), [])
+  useLayoutEffect(() => {
+    Object.assign(position.current, { kind: kindFilter, search, favorite: favOnly, album, page: pager.page })
+  }, [position, kindFilter, search, favOnly, album, pager.page])
+
+  useLayoutEffect(() => {
+    if (pi || pending) return
+    if (restore.current) window.scrollTo(0, restore.current)
+    restore.current = 0
+    const remember = () => { position.current.scroll = window.scrollY }
+    remember()
+    window.addEventListener('scroll', remember)
+    return () => window.removeEventListener('scroll', remember)
+  }, [pi, pending, position])
+
+  function viewPi(id: number) {
+    onSelectDevice(id)
+    restore.current = window.scrollY
+    setPiId(id)
+    window.scrollTo(0, 0)
+  }
+
   useEffect(() => {
     if (moreId === undefined) return
     function dismiss(event: Event) {
@@ -83,12 +109,6 @@ export function LibraryPage({
       document.removeEventListener('focusin', dismiss)
     }
   }, [moreId])
-
-  function showToast(msg: string) {
-    window.clearTimeout(toastTimer.current)
-    setToast(msg)
-    toastTimer.current = window.setTimeout(() => setToast(null), 3600)
-  }
 
   function openRoom(id: number) {
     onSelectDevice(id)
@@ -109,20 +129,20 @@ export function LibraryPage({
 
   async function handleQuickSend(item: ContentItem) {
     if (!activeDevice) {
-      showToast('Add an e-ink display first')
+      feedback.failure('Choose a display first.')
       return
     }
     setSendingId(item.id)
     try {
       const delivery = await api.sendContent(item.id, activeDevice.id)
-      if (delivery.status !== 'queued') showToast(`Sent “${item.title}” to ${activeDevice.friendly_name}`)
+      feedback.success((delivery.status === 'queued' ? 'Queued for ' : 'Sent to ') + activeDevice.friendly_name)
       void client.invalidateQueries({ queryKey: ['devices'] })
       if (focus?.itemId === item.id) {
         setFocus(current => current !== focus ? current :
           current.fromRoom ? { fromRoom: true } : null)
       }
     } catch (e) {
-      showToast((e as Error).message)
+      feedback.failure(e)
     } finally {
       setSendingId(null)
     }
@@ -133,32 +153,35 @@ export function LibraryPage({
       await api.updateContent(item.id, { favorite: !item.favorite })
       void client.invalidateQueries({ queryKey: ['content'] })
     } catch (e) {
-      showToast((e as Error).message)
+      feedback.failure(e)
     }
   }
 
-  async function handleDelete(item: ContentItem) {
-    const warning = item.filename.startsWith('immich_')
-      ? `Delete “${item.title}” from InkyDocker? The original stays in Immich. A subscribed album may copy it back on the next sync.`
-      : `Delete "${item.title}"?`
-    if (!confirm(warning)) return
-    try {
-      await api.deleteContent(item.id)
-      setFocus(current => current?.itemId === item.id ? null : current)
-      onRefreshAll()
-    } catch (e) {
-      showToast((e as Error).message)
-    }
+  function handleDelete(item: ContentItem) {
+    ask({
+      question: `Delete “${item.title}” from InkyDocker?`,
+      detail: item.filename.startsWith('immich_')
+        ? 'The original stays in Immich. A subscribed album may copy it back on the next sync.' : undefined,
+      action: 'Delete', destructive: true,
+      proceed: async () => {
+        try {
+          await api.deleteContent(item.id)
+          setFocus(current => current?.itemId === item.id ? null : current)
+          onRefreshAll()
+          feedback.success('Item deleted')
+        } catch (e) { feedback.failure(e) }
+      },
+    })
   }
 
   async function handleRefreshDynamic(item: ContentItem) {
     setSendingId(item.id)
     try {
       await api.refreshContent(item.id)
-      showToast(`Refreshed “${item.title}”`)
+      feedback.success(`Refreshed “${item.title}”`)
       onRefreshAll()
     } catch (e) {
-      showToast((e as Error).message)
+      feedback.failure(e)
     } finally {
       setSendingId(null)
     }
@@ -168,23 +191,21 @@ export function LibraryPage({
 
   return (
     <div>
-      {room ? (
+      {displaysLoaded && (room ? (
         <button type="button" className="mb-4 inline-flex items-center gap-1 text-sm font-semibold text-action"
           onClick={() => setFocus(null)}><ArrowLeft className="size-4" /> All displays</button>
       ) : (
         <DisplayBar devices={devices} selectedDeviceId={selectedDeviceId} runs={runs}
-          onSelectDevice={openRoom} onViewPi={setPiId} onGoToDisplays={onGoToDisplays} />
-      )}
-      {toast && (
-        <div role="status" className="fixed bottom-5 left-1/2 z-40 w-max max-w-[90%] -translate-x-1/2 rounded-xl bg-stone-900 px-4 py-2.5 text-sm break-words text-stone-50 shadow-sm">
-          {toast}
-        </div>
-      )}
+          onSelectDevice={openRoom} onViewPi={viewPi} onGoToDisplays={onGoToDisplays} />
+      ))}
+      {dialog}
+      {feedback.toast}
       <div className={room ? 'room-layout' : undefined}>
         {room && focus && (
           focus.itemId && !selection.data ? (
-            <div className="mb-4 rounded-xl bg-surface p-6 text-sm" role="status">
-              {selection.isError ? 'Could not load this item.' : 'Loading preview…'}
+            <div className="mb-4 rounded-xl bg-surface p-6 text-sm">
+              {selection.isError ? <Notice error retry={() => selection.refetch()}>Could not load this item.</Notice>
+                : <p role="status">Loading preview…</p>}
               {selection.isError && <button className="ml-3 text-action underline" onClick={cancelPreview}>Cancel</button>}
             </div>
           ) : (
@@ -194,7 +215,7 @@ export function LibraryPage({
               onSelectDevice={onSelectDevice}
               onCancel={cancelPreview} onOpenCrop={onOpenCrop} onSend={handleQuickSend}
               onFavorite={handleToggleFavorite}
-              onViewPi={setPiId} onSchedule={() => onGoToSchedule(room.id)}
+              onViewPi={viewPi} onSchedule={() => onGoToSchedule(room.id)}
             />
           )
         )}
@@ -205,9 +226,9 @@ export function LibraryPage({
               <Plus className="size-4" /> Add Content
             </button>}
           </div>
-          {albumQuery.isError && <p role="alert" className="mb-3 text-sm text-amber-800">Could not load local albums.</p>}
+          {albumQuery.isError && <Notice error retry={() => albumQuery.refetch()}>Could not load local albums.</Notice>}
           {albums.length > 0 && (
-            <ImmichAlbums albums={albums} selected={activeAlbum} onRotate={onRotateAlbum}
+            <ImmichAlbums albums={albums} selected={activeAlbum} onRotate={album => activeDevice ? onRotateAlbum(album) : feedback.failure("Choose a display first.")}
               onRefresh={onRefreshAll} onSelect={id => {
                 setAlbum(id)
                 setKindFilter('all')
@@ -247,17 +268,24 @@ export function LibraryPage({
           {pending ? (
             <p role="status" className="py-12 text-center text-sm text-stone-500">Loading items…</p>
           ) : error ? (
-            <p role="alert" className="py-12 text-center text-sm text-amber-800">
-              Could not load the Library. <button onClick={onRefreshAll} className="underline">Retry</button>
-            </p>
-          ) : album && !items.length ? (
+            <Notice error retry={() => retry()}>Could not load the Library.</Notice>
+          ) : album && !items.length && !favOnly && !search ? (
             <div className="rounded-2xl border border-dashed border-stone-300 bg-surface px-4 py-12 text-center text-sm text-stone-600">
               {activeAlbum?.asset_count ? 'No photos match these filters.' : 'Add photos to this album in Immich. They will appear here after sync.'}
+            </div>
+          ) : !items.length && (search || favOnly || kindFilter !== 'all') ? (
+            <div className="rounded-2xl border border-dashed border-stone-300 bg-surface p-8 text-center text-sm">
+              <p>No items match these filters.</p>
+              <button type="button" className="control mt-3" onClick={() => {
+                setSearch('')
+                setFavOnly(false)
+                setKindFilter('all')
+              }}>Clear filters</button>
             </div>
           ) : !items.length ? (
             <div className="flex flex-col items-center rounded-2xl border border-dashed border-stone-300 bg-surface p-8 text-center">
               <ImageIcon className="mb-3 size-10 text-stone-400" />
-              <p className="text-sm font-medium text-stone-700">No items match your filter</p>
+              <p className="text-sm font-medium text-stone-700">Your Library is empty</p>
               <p className="mt-1 mb-4 text-xs text-stone-500">Upload photos, capture a webpage, or create a live weather/RSS smart widget.</p>
               <button type="button" onClick={onOpenAdd} className={primary}>Add First Item</button>
             </div>
@@ -283,9 +311,9 @@ export function LibraryPage({
                         {item.kind === 'widget' && <CloudSun className="size-4 shrink-0 text-stone-500" />}
                         <span className="truncate">{item.title}</span>
                       </h3>
-                      <button type="button" aria-label={sendingId === item.id ? 'Sending…' : 'Send'}
+                      <button type="button" aria-label={sendingId === item.id ? 'Sending…' : activeDevice ? 'Send to ' + activeDevice.friendly_name : 'Send'}
                         title={activeDevice ? 'Send to ' + activeDevice.friendly_name : 'Send'}
-                        disabled={sendingId !== null} onClick={() => handleQuickSend(item)}
+                        disabled={sendingId !== null || !activeDevice} onClick={() => handleQuickSend(item)}
                         className="gallery-action shrink-0 disabled:opacity-50">
                         {sendingId === item.id ? <RefreshCw className="size-4 animate-spin" /> : <Send className="size-4" />}
                       </button>

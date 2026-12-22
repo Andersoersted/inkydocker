@@ -10,6 +10,8 @@ import tempfile
 import httpx
 from PIL import Image
 
+from backend.services.url_safety import validate_external_url
+
 
 class WebpageCaptureError(Exception):
     """Raised when capturing a webpage screenshot fails."""
@@ -26,6 +28,10 @@ def capture_webpage_screenshot(
     timeout: float = 90.0,
 ) -> str:
     """Capture a webpage screenshot via Browserless's /screenshot REST endpoint."""
+    try:
+        url = validate_external_url(url)
+    except ValueError as exc:
+        raise WebpageCaptureError(str(exc)) from exc
     base = (browserless_url or "").strip().rstrip("/")
     if not base:
         raise WebpageCaptureError(
@@ -33,6 +39,10 @@ def capture_webpage_screenshot(
         )
     if not base.startswith(("http://", "https://")):
         base = f"http://{base}"
+    try:
+        base = validate_external_url(base)
+    except ValueError as exc:
+        raise WebpageCaptureError(f"Invalid Browserless URL: {exc}") from exc
 
     endpoint = f"{base}/screenshot"
     if base == "http://browserless:3000" and not token:

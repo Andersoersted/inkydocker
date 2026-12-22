@@ -63,6 +63,8 @@ def compute_next_run(
         return current_dt.replace(year=year, month=month, day=day)
     if rt in ("interval", "playlist"):
         mins = max(1, int(interval_minutes or 60))
+        if current_dt.tzinfo is not None:
+            return (current_dt.astimezone(timezone.utc) + timedelta(minutes=mins)).astimezone(current_dt.tzinfo)
         return current_dt + timedelta(minutes=mins)
     return None
 

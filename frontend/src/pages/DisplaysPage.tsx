@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ChevronDown,
@@ -11,25 +11,34 @@ import {
   Search,
   Sliders,
   Trash2,
-  Wifi,
-  WifiOff,
 } from 'lucide-react'
 import { api, type Device, type DiscoveredNode } from '../api/client'
 import { PiWizard } from '../components/PiWizard'
-import { NodeControlPanel } from '../components/NodeControlPanel'
+import { Connection } from '../components/DisplayBar'
+import { useConfirmation } from '../components/Dialog'
+import { useFeedback } from '../components/Feedback'
+import { COLORS, NodeControlPanel } from '../components/NodeControlPanel'
 import { DeliveryStatus } from '../components/DeliveryStatus'
 import { DisplayFrame } from '../components/DisplayFrame'
 
 interface DisplaysPageProps {
   devices: Device[]
   onChanged: () => void
+  onSelectDisplay: (id: number) => void
   onChooseContent: (id: number) => void
   onViewSchedule: (id: number) => void
 }
 
-const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6']
-
-export function DisplaysPage({ devices, onChanged, onChooseContent, onViewSchedule }: DisplaysPageProps) {
+export function DisplaysPage({ devices, onSelectDisplay, onChanged, onChooseContent, onViewSchedule }: DisplaysPageProps) {
+  const { ask, dialog } = useConfirmation()
+  const feedback = useFeedback()
+  const scroll = useRef(0)
+  function manage(id: number) {
+    scroll.current = window.scrollY
+    onSelectDisplay(id)
+    setActiveNodeId(id)
+    window.scrollTo(0, 0)
+  }
   const queryClient = useQueryClient()
   const [activeNodeId, setActiveNodeId] = useState<number | null>(null)
 
@@ -58,7 +67,7 @@ export function DisplaysPage({ devices, onChanged, onChooseContent, onViewSchedu
     queryKey: ['discovered-nodes'],
     queryFn: () => api.discoverNodes(),
     refetchInterval: 10_000,
-    enabled: activeNodeId === null,
+    enabled: !devices.some(d => d.id === activeNodeId),
   })
 
   const activeDevice = activeNodeId !== null ? devices.find((d) => d.id === activeNodeId) : null
@@ -66,7 +75,12 @@ export function DisplaysPage({ devices, onChanged, onChooseContent, onViewSchedu
     return (
       <NodeControlPanel
         device={activeDevice}
-        onBack={() => setActiveNodeId(null)}
+        onChooseContent={onChooseContent}
+        onViewSchedule={onViewSchedule}
+        onBack={() => {
+          setActiveNodeId(null)
+          requestAnimationFrame(() => window.scrollTo(0, scroll.current))
+        }}
         onChanged={onChanged}
       />
     )
@@ -104,7 +118,7 @@ export function DisplaysPage({ devices, onChanged, onChooseContent, onViewSchedu
       })
       onChanged()
       queryClient.invalidateQueries({ queryKey: ['discovered-nodes'] })
-      setActiveNodeId(res.device.id)
+      manage(res.device.id)
     } catch (err) {
       setScanError((err as Error).message)
     } finally {
@@ -157,7 +171,7 @@ export function DisplaysPage({ devices, onChanged, onChooseContent, onViewSchedu
       setApiToken('')
       setDisplayName('')
       onChanged()
-      setActiveNodeId(res.device.id)
+      manage(res.device.id)
     } catch (err) {
       setMsg((err as Error).message)
     } finally {
@@ -166,18 +180,32 @@ export function DisplaysPage({ devices, onChanged, onChooseContent, onViewSchedu
   }
 
   async function handleTest(id: number) {
-    await api.testDevice(id)
-    onChanged()
+    try {
+      const result = await api.testDevice(id)
+      if (result.online) feedback.success('Display online')
+      else feedback.failure('Display offline')
+      onChanged()
+    } catch (error) { feedback.failure(error) }
   }
 
-  async function handleDelete(device: Device) {
-    if (!confirm(`Remove display "${device.friendly_name}"?`)) return
-    await api.deleteDevice(device.id)
-    onChanged()
+  function handleDelete(device: Device) {
+    ask({
+      question: 'Remove “' + device.friendly_name + '” from InkyDocker?',
+      action: 'Remove display', destructive: true,
+      proceed: async () => {
+        try {
+          await api.deleteDevice(device.id)
+          onChanged()
+          feedback.success('Display removed')
+        } catch (error) { feedback.failure(error) }
+      },
+    })
   }
 
   return (
     <div className="space-y-6">
+      {dialog}
+      {feedback.message}
       <section className="rounded-2xl border border-stone-200 bg-surface p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -191,7 +219,7 @@ export function DisplaysPage({ devices, onChanged, onChooseContent, onViewSchedu
         </div>
         {wizard && <PiWizard onClose={() => setWizard(false)} onDone={(id) => {
           onChanged()
-          setActiveNodeId(id)
+          manage(id)
           setWizard(false)
         }} />}
       </section>
@@ -313,7 +341,7 @@ export function DisplaysPage({ devices, onChanged, onChooseContent, onViewSchedu
         {/* Connected Displays List */}
         <div className="space-y-3">
           <h2 className="text-base font-semibold text-stone-900">
-            Connected Displays ({devices.length})
+            Displays ({devices.length})
           </h2>
           {devices.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-stone-300 bg-surface py-16 text-center text-sm text-stone-500">
@@ -324,7 +352,7 @@ export function DisplaysPage({ devices, onChanged, onChooseContent, onViewSchedu
               {devices.map((d) => (
                 <div
                   key={d.id}
-                  onClick={() => setActiveNodeId(d.id)}
+                  onClick={() => manage(d.id)}
                   className="group flex min-w-0 cursor-pointer flex-col gap-4 rounded-2xl border border-stone-200 bg-surface p-4 transition hover:border-action/60"
                 >
                   <div className="flex items-center gap-3">
@@ -335,16 +363,7 @@ export function DisplaysPage({ devices, onChanged, onChooseContent, onViewSchedu
                         <h3 className="text-base font-semibold group-hover:text-action">
                           {d.friendly_name}
                         </h3>
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                            d.online
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-stone-100 text-stone-500'
-                          }`}
-                        >
-                          {d.online ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
-                          {d.online ? 'Online' : 'Offline'}
-                        </span>
+                        <Connection device={d} />
                         <DeliveryStatus status={d.delivery_status} />
                         {d.node_version && (
                           <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-500">
@@ -372,7 +391,7 @@ export function DisplaysPage({ devices, onChanged, onChooseContent, onViewSchedu
                     </button>
                     <button
                       type="button"
-                      onClick={() => setActiveNodeId(d.id)}
+                      onClick={() => manage(d.id)}
                       className="flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-stone-700 hover:bg-stone-100"
                     >
                       <Sliders className="h-3.5 w-3.5" />
@@ -381,7 +400,7 @@ export function DisplaysPage({ devices, onChanged, onChooseContent, onViewSchedu
                     <button
                       type="button"
                       onClick={() => handleTest(d.id)}
-                      title="Check connection"
+                      aria-label={'Check connection for ' + d.friendly_name} title="Check connection"
                       className="gallery-action"
                     >
                       <RefreshCw className="h-4 w-4" />
@@ -389,7 +408,7 @@ export function DisplaysPage({ devices, onChanged, onChooseContent, onViewSchedu
                     <button
                       type="button"
                       onClick={() => handleDelete(d)}
-                      title="Delete display"
+                      aria-label={'Remove display ' + d.friendly_name} title="Remove display"
                       className="gallery-action hover:bg-red-50 hover:text-red-600"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -417,8 +436,8 @@ export function DisplaysPage({ devices, onChanged, onChooseContent, onViewSchedu
 
           <form onSubmit={handleAdd} className="space-y-3.5">
             <div>
-              <label className="mb-1 block text-xs font-medium text-stone-600">Device Address</label>
-              <div className="flex gap-2">
+              <label className="mb-1 block text-xs font-medium text-stone-600">Display address</label>
+              <div className="flex flex-wrap gap-2">
                 <input
                   type="text"
                   required
@@ -459,7 +478,7 @@ export function DisplaysPage({ devices, onChanged, onChooseContent, onViewSchedu
                 type="password"
                 value={apiToken}
                 onChange={(e) => setApiToken(e.target.value)}
-                placeholder="If token auth is enabled on node"
+                placeholder="If token auth is enabled on display"
                 className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
               />
             </div>
@@ -491,13 +510,14 @@ export function DisplaysPage({ devices, onChanged, onChooseContent, onViewSchedu
 
             <div>
               <label className="mb-1 block text-xs font-medium text-stone-600">Badge Color</label>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 {COLORS.map((c) => (
                   <button
                     key={c}
                     type="button"
                     onClick={() => setColor(c)}
-                    className={`h-6 w-6 rounded-full ${
+                    aria-label={'Badge color ' + c} aria-pressed={color === c}
+                    className={`h-7 w-7 rounded-full ${
                       color === c ? 'ring-2 ring-stone-900 ring-offset-2' : ''
                     }`}
                     style={{ backgroundColor: c }}
@@ -512,7 +532,7 @@ export function DisplaysPage({ devices, onChanged, onChooseContent, onViewSchedu
               className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-action px-4 py-2.5 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
             >
               <Plus className="h-4 w-4" />
-              {saving ? 'Connecting…' : 'Connect & Open Node'}
+              {saving ? 'Connecting…' : 'Connect & open display'}
             </button>
           </form>
         </details>

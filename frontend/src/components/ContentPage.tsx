@@ -6,9 +6,9 @@ import { api } from '../api/client'
 // Each mounted view observes just its current page. Inactive pages stay cached
 // briefly and become stale on content events without being fetched again.
 export function useContentPage({
-  kind, search, favorite = false, album = '', perPage = 24, enabled = true,
+  kind, search, favorite = false, album = '', perPage = 24, enabled = true, initialPage = 1,
 }: {
-  kind: string; search: string; favorite?: boolean; album?: string; perPage?: number; enabled?: boolean
+  kind: string; search: string; favorite?: boolean; album?: string; perPage?: number; enabled?: boolean; initialPage?: number
 }) {
   const [q, setQ] = useState(search.trim())
   useEffect(() => {
@@ -16,7 +16,7 @@ export function useContentPage({
     return () => clearTimeout(timer)
   }, [search])
   const filters = JSON.stringify([kind, q, favorite, album, perPage])
-  const [cursor, setCursor] = useState({ filters, page: 1 })
+  const [cursor, setCursor] = useState({ filters, page: initialPage })
   const page = cursor.filters === filters ? cursor.page : 1
   const params = { kind, q, favorite, album, page, perPage }
   const query = useQuery({
@@ -36,6 +36,7 @@ export function useContentPage({
     items: pending ? [] : query.data?.items ?? [],
     pending,
     error: query.isError,
+    retry: query.refetch,
     pager: { page, last, total: total ?? 0, perPage, go: (next: number) => setCursor({ filters, page: next }) },
   }
 }

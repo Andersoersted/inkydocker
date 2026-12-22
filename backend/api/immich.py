@@ -7,6 +7,7 @@ from flask import Blueprint, Response, jsonify, request
 from backend.extensions import db
 from backend.models import ContentItem, ImmichAlbum, ImmichAsset
 from backend.services.immich_client import ImmichClientError
+from backend.services.url_safety import sanitize_image_mime, validate_safe_path_id
 from backend.services.immich_sync import (
     get_immich_client,
     subscribe_and_sync_album,
@@ -210,6 +211,10 @@ def delete_subscription(sub_id: int):
 
 @immich_bp.route("/thumbnail/<asset_id>", methods=["GET"])
 def proxy_thumbnail(asset_id: str):
+    try:
+        asset_id = validate_safe_path_id(asset_id, "asset ID")
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
     size = request.args.get("size", "thumbnail")
     if size not in {"thumbnail", "preview"}:
         size = "thumbnail"
@@ -220,6 +225,7 @@ def proxy_thumbnail(asset_id: str):
         status = exc.status_code if exc.status_code in {401, 403, 404} else 502
         return jsonify({"error": str(exc)}), status
 
-    resp = Response(content, mimetype=content_type)
+    resp = Response(content, mimetype=sanitize_image_mime(content_type, default="image/webp"))
     resp.headers["Cache-Control"] = "private, max-age=300"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
     return resp

@@ -33,13 +33,21 @@ The image runs as UID and GID 65532 by default and supports fresh named volumes.
 
 Use Raspberry Pi Imager to write Raspberry Pi OS Lite Bookworm or Trixie. Choose 32-bit for a Zero W. Either build works on a Zero 2 W. Set Wi-Fi and SSH, then open **Displays → Add Display**. The wizard selects the correct signed package using the OS architecture. Follow the [illustrated setup guide](docs/PI_SETUP.md) for SSH, proxy settings and a first physical test.
 
+### Manage a display
+
+Open **Displays → Manage**. **Overview** puts the controls above the last confirmed image. If a managed Pi is offline, the hub keeps showing its last confirmed image until the Pi confirms a new one.
+
+- **Choose content** opens Library for that display. **Schedule** opens its day planner. The selected display follows you across the hub. If it disappears, choose another display before sending or scheduling.
+- **Send once** sends a file directly without adding it to Library. **More** contains orientation, **Show info card** and **Clear screen**.
+- **Pi & updates** shows the Pi details available through **View Pi** in Library, plus update and restart controls. Use **Settings** for display configuration and **Send history** to check deliveries.
+
 ### Photo quality
 
-After upgrading the hub, install the matching Pi update from **Displays → Manage**. Once an 800 × 480 Inky Impression with controller AC073TC1A reconnects, open **Library → Crop & Edit → Preview inks**. Choose **Natural** for the original tones, **Enhanced** for gentle contrast and sharpening (default), or **Vivid** for more colour and contrast. Changes apply per photo and display. **Save Only** keeps the settings for the next send. The preview shows the ink pattern. Room lighting and the physical panel affect apparent colour.
+After upgrading the hub, install the matching Pi update from **Displays → Manage → Pi & updates**. Once an 800 × 480 Inky Impression with controller AC073TC1A reconnects, open **Library → Crop & Edit → Preview inks**. Choose **Natural** for the original tones, **Enhanced** for gentle contrast and sharpening (default), or **Vivid** for more colour and contrast. Changes apply per photo and display. **Save Only** keeps the settings for the next send. The preview shows the ink pattern. Room lighting and the physical panel affect apparent colour.
 
 The hub corrects orientation, converts embedded colour profiles to sRGB, crops the full-size source, resizes with Lanczos, and dithers once at panel size. The Pi verifies the indexed PNG and passes the seven ink indices to its driver. Other controllers and older agents receive JPEG at quality 95 with full chroma resolution. Crop Studio warns when a crop needs enlarging. Choose **Fit Whole Image** to keep a small source at its native size with a matte.
 
-For a one-display comparison, open **Library → Crop & Edit → Compare with Pimoroni**. Choose **Send Pimoroni Original**, wait for **Displayed**, then choose **Send hub version**. The second version uses the crop and profile currently in the editor, including unsaved edits. Neither test changes the saved photo settings or schedule. **Displays → Manage → Send History** identifies each version.
+For a one-display comparison, open **Library → Crop & Edit → Compare with Pimoroni**. Choose **Send Pimoroni Original**, wait for **Displayed**, then choose **Send hub version**. The second version uses the crop and profile currently in the editor, including unsaved edits. Neither test changes the saved photo settings or schedule. **Displays → Manage → Send history** identifies each version.
 
 **Pimoroni Original** reproduces the [Inky 2.7.1 seven-colour example](https://github.com/pimoroni/inky/blob/v2.7.1/examples/7color/image.py) on the hub. It resizes the whole library original with Pillow's default RGB resize and uses the AC073TC1A palette at 0.5 saturation. It skips cropping, colour correction and sharpening. The Pi receives the resulting lossless ink pattern as usual. Other aspect ratios stretch to fit, so use a 5:3 photo at 100% zoom for a landscape comparison with matching framing.
 
@@ -49,6 +57,8 @@ Keep the images volume mounted. The hub reuses finished library photos from `/ap
 Uncomment the `browserless` service in `docker-compose.yml` (or point **Settings → Browserless URL** to an existing Browserless container).
 
 ### Plan a display
+
+From Library, **Crop & Edit → Schedule** saves the crop and opens the day editor with that photo. **Rotate album** opens the same editor with the album. **Add to day** affects only the selected date. Choose **Advanced schedule** in the editor to carry the selection and start time into a separate rule. New album rotations start at three hours in both editors. Schedule times follow the hub time zone, shown when it differs from your browser.
 
 In **Schedule**, choose the display and a day. Drag a photo, widget, page or subscribed album from the library onto the day and set its start time. You can also click an item or tap **Choose from library**. Use **Add** to import photos or create a widget. Drop onto an existing row to replace it at the same time.
 
@@ -67,7 +77,7 @@ Open **Advanced schedules → New Schedule** for explicit time blocks and standa
 ### Control a display from Immich
 
 1. Open **Settings → Immich Album Sync**. Enter the server URL and a read-only key with `album.read`, `asset.read`, `asset.view` and, for originals, [`asset.download`](https://github.com/immich-app/immich/blob/main/server/src/controllers/asset-media.controller.ts). Choose **Original** to preserve the downloaded files, including their metadata. **Preview** uses smaller copies.
-2. Select **Test & Load Albums**, then **Subscribe**. InkyDocker copies photos into a local album with the same name. Videos are skipped. A photo in several albums uses one local file.
+2. Select **Save & test Immich**, then **Subscribe**. Testing saves the Immich settings first. InkyDocker copies photos into a local album with the same name. Videos are skipped. A photo in several albums uses one local file.
 3. In **Library**, select the display and open the album. To adjust framing, open a photo and choose **Save Only** for that display. Cropping and resizing happen at display time. The local original stays intact.
 4. Choose **Rotate album**, set the time, interval and order, then choose **Add to day**. For a favorites filter, use **Schedule → Advanced schedules → New Schedule → Photo Rotation → Immich album**.
 5. Add or remove photos in Immich. After a successful sync, the next scheduled refresh uses the current album. The rotation follows the album through renames. Albums with identical names stay separate.

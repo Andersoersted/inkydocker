@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react'
 import Cropper, { type Area } from 'react-easy-crop'
-import { Calendar, Check, Columns2, Heart, RefreshCw, Send, Sparkles, X } from 'lucide-react'
+import { Notice, useFeedback } from './Feedback'
+import { Calendar, Columns2, Heart, RefreshCw, Send, Sparkles, X } from 'lucide-react'
 import { api, type ContentItem, type CropConfig, type Device, type PhotoDraft } from '../api/client'
 import { DeliveryStatus } from './DeliveryStatus'
+import { Dialog } from './Dialog'
 import { PhotoComparisonDialog } from './PhotoComparisonDialog'
 
 interface CropStudioModalProps {
   item: ContentItem
   devices: Device[]
-  initialDeviceId: number | null
+  deviceId: number | null
+  onSelectDisplay: (id: number) => void
   onClose: () => void
   onUpdated: (savedDeviceId?: number) => void
   onSchedule: (item: ContentItem, deviceId: number) => void
@@ -25,14 +28,11 @@ function getAspectRatio(device: Device | undefined): number {
 export function CropStudioModal({
   item,
   devices,
-  initialDeviceId,
+  deviceId, onSelectDisplay,
   onClose,
   onUpdated,
   onSchedule,
 }: CropStudioModalProps) {
-  const [deviceId, setDeviceId] = useState<number | null>(
-    initialDeviceId ?? devices[0]?.id ?? null,
-  )
   const [fitMode, setFitMode] = useState<'cover' | 'contain'>('cover')
   const [bgColor, setBgColor] = useState('#ffffff')
   const [crop, setCrop] = useState({ x: 0, y: 0 })
@@ -50,7 +50,8 @@ export function CropStudioModal({
   const [favorite, setFavorite] = useState(item.favorite)
 
   const [busy, setBusy] = useState<string | null>(null)
-  const [toast, setToast] = useState<string | null>(null)
+  const feedback = useFeedback()
+  const [cropAttempt, setCropAttempt] = useState(0)
   const [sentTo, setSentTo] = useState<number>()
   const [error, setError] = useState<string | null>(null)
 
@@ -61,7 +62,8 @@ export function CropStudioModal({
   const [initialPixels, setInitialPixels] = useState<Area>()
   const [adjusted, setAdjusted] = useState(false)
   const loading = loadedDevice !== deviceId
-  const canSave = !busy && !loading && (fitMode === 'contain' || !!croppedPixels)
+  const missing = deviceId !== null && !activeDevice
+  const canSave = !missing && !busy && !loading && (fitMode === 'contain' || !!croppedPixels)
   const inks = item.kind === 'photo' && activeDevice?.managed && activeDevice.resolution === '800x480' &&
     activeDevice.capabilities.includes('ac073tc1a-png-v1')
   // Keep the source coordinates until the user actually adjusts the frame.
@@ -97,13 +99,14 @@ export function CropStudioModal({
   }, [deviceId, draft, item.id])
 
   useEffect(() => {
-    if (!deviceId) return
+    if (!deviceId || missing) return
     let cancelled = false
     setLoadedDevice(null)
     setComparison(undefined)
     setPreviewing(false)
     setError(null)
-    setToast(null)
+    feedback.clear()
+    setSentTo(undefined)
     api.getCrop(item.id, deviceId).then(({ crop: saved }) => {
       if (cancelled) return
       const pixels = saved && saved.width > 0 && saved.height > 0
@@ -119,10 +122,10 @@ export function CropStudioModal({
       setBgColor(saved?.background_color || '#ffffff')
       setLoadedDevice(deviceId)
     }).catch(() => {
-      if (!cancelled) setError('Could not load the saved crop. Reopen this photo to retry.')
+      if (!cancelled) setError('Could not load the saved crop.')
     })
     return () => { cancelled = true }
-  }, [item.id, deviceId])
+  }, [item.id, deviceId, missing, cropAttempt])
 
   async function saveCropAndMetadata() {
     await api.updateContent(item.id, {
@@ -141,10 +144,10 @@ export function CropStudioModal({
   async function handleSave() {
     setBusy('saving')
     setError(null)
+    feedback.clear()
     try {
       await saveCropAndMetadata()
-      setToast('Saved crop & metadata')
-      setTimeout(() => setToast(null), 2500)
+      feedback.success('Saved crop & metadata')
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -153,14 +156,15 @@ export function CropStudioModal({
   }
 
   async function handleSend() {
-    if (!deviceId) return
+    if (!deviceId || missing) return
     setBusy('sending')
     setError(null)
+    feedback.clear()
     try {
       await saveCropAndMetadata()
       const delivery = await api.sendContent(item.id, deviceId)
       setSentTo(deviceId)
-      setToast(delivery.status === 'queued' ? null : `Sent to ${activeDevice?.friendly_name ?? 'display'}!`)
+      if (delivery.status !== 'queued') feedback.success(`Sent to ${activeDevice?.friendly_name ?? 'display'}!`)
       onUpdated()
     } catch (e) {
       setError((e as Error).message)
@@ -170,9 +174,10 @@ export function CropStudioModal({
   }
 
   async function handleSchedule() {
-    if (!deviceId) return
+    if (!deviceId || missing) return
     setBusy('scheduling')
     setError(null)
+    feedback.clear()
     try {
       await saveCropAndMetadata()
       onSchedule({ ...item, title }, deviceId)
@@ -187,6 +192,7 @@ export function CropStudioModal({
   async function handleAutoTag() {
     setBusy('tagging')
     setError(null)
+    feedback.clear()
     try {
       if (draftTags !== null) {
         await api.updateContent(item.id, {
@@ -196,10 +202,10 @@ export function CropStudioModal({
       }
       const res = await api.tagContent(item.id)
       if (res.queued) {
-        setToast('Preparing the model. Tags will appear when ready.')
+        feedback.success('Preparing the model. Tags will appear when ready.')
       } else {
         setDraftTags(null)
-        setToast(`Tagged: ${res.tags.join(', ') || 'no matches'}`)
+        feedback.success(`Tagged: ${res.tags.join(', ') || 'no matches'}`)
       }
       onUpdated()
     } catch (e) {
@@ -212,9 +218,10 @@ export function CropStudioModal({
   async function handleRefresh() {
     setBusy('refreshing')
     setError(null)
+    feedback.clear()
     try {
       await api.refreshContent(item.id)
-      setToast('Content refreshed!')
+      feedback.success('Content refreshed!')
       onUpdated()
     } catch (e) {
       setError((e as Error).message)
@@ -224,17 +231,17 @@ export function CropStudioModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 p-4 backdrop-blur-xs">
-      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-surface shadow-2xl">
+    <Dialog titleId="crop-title" className="w-5xl" busy={!!busy} onClose={onClose}>
+      <div className="flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-surface shadow-2xl">
         <div className="flex items-center justify-between border-b border-stone-200 px-6 py-4">
           <div>
-            <h2 className="text-lg font-semibold text-stone-900">Display &amp; Crop Studio</h2>
+            <h2 id="crop-title" className="text-lg font-semibold text-stone-900">Display &amp; Crop Studio</h2>
             <p className="text-xs text-stone-500">
               Frame how this {item.kind} appears on your e-ink display
             </p>
           </div>
           <button
-            aria-label="Close crop studio"
+            aria-label="Close crop studio" disabled={!!busy}
             onClick={onClose}
             className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
           >
@@ -242,7 +249,7 @@ export function CropStudioModal({
           </button>
         </div>
 
-        <div className="grid flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-5">
+        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-5">
           {/* Left: Interactive Canvas */}
           <div className="relative flex min-h-[360px] flex-col bg-stone-950 lg:col-span-3">
             {loading ? (
@@ -317,35 +324,28 @@ export function CropStudioModal({
           </div>
 
           {/* Right: Controls */}
-          <div className="flex flex-col justify-between gap-5 p-6 lg:col-span-2">
+          <div className="flex min-w-0 flex-col justify-between gap-5 p-4 sm:p-6 lg:col-span-2">
             <div className="space-y-4">
-              {error && (
-                <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
-                  {error}
-                </div>
-              )}
+              {error && <Notice error retry={loading && !missing ? () => setCropAttempt(n => n + 1) : undefined}>{error}</Notice>}
+              {feedback.message}
               {activeDevice?.delivery_status && sentTo === deviceId && (
                 <div className="flex items-center gap-2 text-xs text-stone-600" role="status">
                   {activeDevice.friendly_name}
                   <DeliveryStatus status={activeDevice.delivery_status} />
                 </div>
               )}
-              {toast && (
-                <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-700">
-                  <Check className="h-4 w-4" /> {toast}
-                </div>
-              )}
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-stone-600">Target E-Ink Display</label>
+                <label className="mb-1 block text-xs font-medium text-stone-600">Target display</label>
+                {missing && <p role="alert">This display is no longer available. Choose another display.</p>}
                 <select
                   aria-label="Target display"
                   disabled={!!busy}
-                  value={deviceId ?? ''}
-                  onChange={(e) => setDeviceId(Number(e.target.value))}
+                  value={activeDevice?.id ?? ''}
+                  onChange={(e) => onSelectDisplay(Number(e.target.value))}
                   className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
                 >
-                  {devices.length === 0 && <option value="">No displays configured</option>}
+                  {!activeDevice && <option disabled value="">{devices.length ? 'Choose a display' : 'No displays configured'}</option>}
                   {devices.map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.friendly_name} ({d.resolution} · {d.orientation})
@@ -499,7 +499,7 @@ export function CropStudioModal({
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-action px-4 py-2.5 text-sm font-medium text-on-action transition hover:bg-action-hover disabled:opacity-50"
               >
                 <Send className="h-4 w-4" />
-                {busy === 'sending' ? 'Sending to Display…' : 'Save & Send to Display'}
+                {busy === 'sending' ? 'Sending to Display…' : 'Save & Send to ' + (activeDevice?.friendly_name ?? 'display')}
               </button>
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -527,6 +527,6 @@ export function CropStudioModal({
         <PhotoComparisonDialog item={item} device={activeDevice} crop={comparison}
           onClose={() => setComparison(undefined)} onSent={onUpdated} />
       )}
-    </div>
+    </Dialog>
   )
 }

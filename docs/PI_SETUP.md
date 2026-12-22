@@ -46,13 +46,13 @@ When **Your display is ready** appears, choose **Manage display**.
 
 1. Open **Library** and upload or choose a photo. Select your new display.
 2. Adjust the crop and send it. The hub crops the original before reducing it to the panel resolution. The hub offers the photo immediately over the live connection. Allow time for the physical refresh. The screen may flash several times.
-3. Check **Displays → Manage → Send History**. Look for **Displayed** after the Pi confirms the refresh. Compare orientation, framing and colours with the actual panel. A scheduled repeat should show **Unchanged** without flashing the panel.
-4. To change photos automatically, open **Schedule → New Schedule → Photo Rotation**. Choose photos or a subscribed Immich album, a time window and the interval. Outside planned blocks the display keeps its last image.
+3. Check **Displays → Manage → Send history**. Look for **Displayed** after the Pi confirms the refresh. Compare orientation, framing and colours with the actual panel. A scheduled repeat should show **Unchanged** without flashing the panel.
+4. To rotate an album for one day, open the album in Library and choose **Rotate album**. For a repeating rule, open **Schedule → Advanced schedules → New Schedule → Photo Rotation**. Choose photos or a subscribed Immich album, a time window and the interval. Outside planned blocks the display keeps its last image.
 
 ## Where to see status and make changes
 
-- **InkyDocker** manages photos, orientation, schedules and updates. Displays enrolled over HTTPS check for the hub’s tested app and driver release on Sundays at 03:00 in the hub time zone. Adjust this under **Displays → Manage → Automatic display updates**. **Update now** requests the release immediately. Debian security updates run separately on the Pi.
-- **The Pi’s own web page** shows the last image, connection, display model, resolution, driver and system usage. Choose **Open local status page** from the display in InkyDocker, or visit `http://frame.local` using your hostname or IP. This page is read-only. People on the same network can see the photo. Keep it on a trusted network.
+- **InkyDocker** manages photos, orientation, schedules and updates. Displays enrolled over HTTPS check for the hub’s tested app and driver release on Sundays at 03:00 in the hub time zone. Adjust this under **Displays → Manage → Pi & updates → Automatic display updates**. **Update now** requests the release immediately. Debian security updates run separately on the Pi.
+- **The Pi’s own web page** shows the last image, connection, display model, resolution, driver and system usage. Choose **Open local status page** under **Pi & updates** or **View Pi** in InkyDocker, or visit `http://frame.local` using your hostname or IP. This page is read-only. People on the same network can see the photo. Keep it on a trusted network.
 - **After installation** the Pi contacts the hub on its own. You can disable SSH if you no longer use it. No router port forwarding is required. If the network goes down, the last image stays on the screen. On reconnection the Pi requests the latest pending image.
 
 ## Troubleshooting

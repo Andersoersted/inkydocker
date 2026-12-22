@@ -1,3 +1,7 @@
+import { Notice } from './Feedback'
+import { Dialog } from './Dialog'
+import { defaultAlbumMinutes } from './PlannerLibrary'
+import { hubDate, zoneHint } from '../api/time'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Globe, Image, Images, X } from 'lucide-react'
@@ -10,16 +14,17 @@ interface ScheduleModalProps {
   devices: Device[]
   preselectedItem?: ContentItem | null
   preselectedAlbum?: LocalAlbum
-  preselectedDeviceId?: number | null
+  deviceId: number | null
+  onSelectDisplay: (id: number) => void
+  start?: string
+  zone?: string
   onClose: () => void
   onCreated: () => void
 }
 
-function defaultLocalDateTime(): string {
+function nextHour(timeZone?: string) {
   const d = new Date(Date.now() + 60 * 60 * 1000)
-  d.setMinutes(0, 0, 0)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return hubDate(d, timeZone) + 'T' + d.toLocaleTimeString('en-GB', { hour: '2-digit', timeZone }) + ':00'
 }
 
 const types = [
@@ -31,17 +36,19 @@ const types = [
 const field = 'mt-1 w-full min-w-0 rounded-xl border border-stone-300 bg-surface px-3 py-2 text-sm text-stone-900 focus:border-action'
 
 export function ScheduleModal({
-  devices, preselectedItem, preselectedAlbum, preselectedDeviceId, onClose, onCreated,
+  devices, preselectedItem, preselectedAlbum, deviceId, onSelectDisplay, start, zone, onClose, onCreated,
 }: ScheduleModalProps) {
   const [kind, setKind] = useState<typeof types[number][0]>(
     preselectedAlbum ? 'playlist' : preselectedItem && preselectedItem.kind !== 'photo' ? 'live' : 'photo',
   )
-  const [deviceId, setDeviceId] = useState(preselectedDeviceId ?? devices[0]?.id ?? 0)
+  const active = devices.find(d => d.id === deviceId)
   const [contentId, setContentId] = useState(preselectedItem?.id)
   const [search, setSearch] = useState('')
   const [name, setName] = useState('')
   const [recurrence, setRecurrence] = useState('daily')
-  const [timing, setTiming] = useState(() => ({ ...initialTiming(defaultLocalDateTime()), limited: true }))
+  const [timing, setTiming] = useState(() => ({ ...initialTiming(start || nextHour(zone)), limited: true }))
+  const [albumMinutes, setAlbumMinutes] = useState(defaultAlbumMinutes)
+  const [order, setOrder] = useState<'numeric' | 'shuffle'>('numeric')
   const [refresh, setRefresh] = useState(true)
   const [source, setSource] = useState<Source>({
     mode: preselectedAlbum ? 'immich' : 'all', ids: [], album: preselectedAlbum?.immich_album_id ?? '',
@@ -66,21 +73,23 @@ export function ScheduleModal({
   const album = rotating && source.mode === 'immich'
   const repeats = rotating || recurrence === 'interval'
   const rule = rotating ? 'playlist' : timing.limited && !repeats ? 'daily' : recurrence
-  const canSubmit = deviceId && (!rotating ? !!selected : picked ? source.ids.length > 0 : !album || !!source.album)
+  const minutes = album ? albumMinutes : timing.minutes
+  const canSubmit = active && (!rotating ? !!selected : picked ? source.ids.length > 0 : !album || !!source.album)
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault()
-    if (!canSubmit) return
+    if (!canSubmit || !active || busy) return
     setBusy(true)
     setError('')
     try {
       await api.createSchedule({
         ...timingPayload(timing),
         name: name.trim() || undefined,
-        device_id: deviceId,
+        device_id: active.id,
         content_id: rotating ? null : selected?.id,
         rule_type: rule,
-        interval_minutes: repeats ? timing.minutes : null,
+        interval_minutes: repeats ? minutes : null,
+        playlist_order: rotating ? order : null,
         immich_album_id: album ? source.album : null,
         playlist_content_ids: picked ? source.ids : null,
         playlist_tag: rotating && source.mode === 'all' ? source.tag : null,
@@ -97,13 +106,12 @@ export function ScheduleModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 p-3 backdrop-blur-xs"
-      onKeyDown={event => { if (event.key === 'Escape' && !busy) onClose() }}>
-      <form role="dialog" aria-modal="true" aria-labelledby="schedule-heading" onSubmit={handleSubmit}
+    <Dialog titleId="schedule-heading" busy={busy} onClose={onClose} className="w-xl">
+      <form onSubmit={handleSubmit}
         className="flex max-h-[94dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-surface text-xs font-medium text-stone-600 shadow-2xl">
         <div className="flex items-center justify-between border-b border-stone-200 px-5 py-3">
-          <h2 id="schedule-heading" className="text-lg font-semibold text-stone-900">New Schedule Rule</h2>
-          <button type="button" aria-label="Close schedule" onClick={onClose} className="rounded-lg p-2 hover:bg-stone-100">
+          <h2 id="schedule-heading" className="text-lg font-semibold text-stone-900">Advanced schedule</h2>
+          <button type="button" aria-label="Close schedule" disabled={busy} onClick={onClose} className="rounded-lg p-2 hover:bg-stone-100">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -125,7 +133,8 @@ export function ScheduleModal({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <label className="min-w-0">Target display
-              <select required value={deviceId} onChange={e => setDeviceId(Number(e.target.value))} className={field}>
+              <select required value={active?.id ?? ''} disabled={busy} onChange={e => onSelectDisplay(Number(e.target.value))} className={field}>
+                {!active && <option value="" disabled>Choose a display</option>}
                 {devices.map(d => <option key={d.id} value={d.id}>{d.friendly_name}</option>)}
               </select>
             </label>
@@ -134,9 +143,26 @@ export function ScheduleModal({
                 placeholder={rotating ? 'Afternoon rotation' : selected?.title} className={field} />
             </label>
           </div>
-          {!devices.length && <p>Add a display before creating a schedule.</p>}
+          {!active && <p role="alert" className="text-red-700">{deviceId
+            ? 'This display is no longer available. Choose another display.'
+            : 'Add a display before creating a schedule.'}</p>}
+          {zoneHint(zone) && <p>All times in {zone}.</p>}
           {rotating ? (
-            <PhotoSource source={source} onChange={setSource} />
+            <div className="space-y-3">
+              <PhotoSource source={source} onChange={setSource} />
+              <fieldset>
+                <legend className="mb-1 text-xs font-medium text-stone-600">Photo order</legend>
+                <div className="grid grid-cols-2 gap-1 rounded-xl bg-stone-100 p-1">
+                  {([['numeric', 'Sequential'], ['shuffle', 'Shuffle']] as const).map(([value, label]) => (
+                    <button type="button" key={value} aria-pressed={order === value}
+                      onClick={() => setOrder(value)}
+                      className={`rounded-lg py-2 text-xs font-medium ${order === value ? 'bg-surface text-stone-900 shadow-sm' : 'text-stone-600 hover:text-stone-900'}`}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+            </div>
           ) : (
             <div className="space-y-2">
               <input aria-label="Find content" type="search" value={search}
@@ -147,11 +173,11 @@ export function ScheduleModal({
                   {choices.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
                 </select>
               </label>
-              {selection.isError && <p role="alert">Could not load the selected item. Choose another item or try again.</p>}
-              {results.error ? <p role="alert">Could not load content.</p> : results.pending
-                ? <p>Loading…</p> : !results.items.length && (
-                  <p>{search ? 'No matching items.' : 'Add content in the Library first.'}</p>
-                )}
+              {selection.isError && <Notice error retry={() => selection.refetch()}>Could not load the selected item.</Notice>}
+              {results.error ? <Notice error retry={() => results.retry()}>Could not load content.</Notice> : results.pending
+                ? <p>Loading…</p> : !results.items.length && <p>{search
+                  ? <>No matching items. <button type="button" className="text-action underline" onClick={() => setSearch('')}>Clear filters</button></>
+                  : 'Add content in Library first.'}</p>}
               <ContentPager pager={results.pager} />
             </div>
           )}
@@ -177,16 +203,17 @@ export function ScheduleModal({
               </select>
             </label>
           )}
-          <BlockTiming value={timing} repeat={repeats} onChange={value => {
+          <BlockTiming value={{ ...timing, minutes }} repeat={repeats} onChange={value => {
             if (value.limited && !timing.limited && (kind === 'photo' || !repeats)) setRecurrence('daily')
-            setTiming(value)
+            if (album) setAlbumMinutes(value.minutes)
+            setTiming(album ? { ...value, minutes: timing.minutes } : value)
           }} />
         </div>
 
         <div className="border-t border-stone-100 px-5 py-3">
           {error && <p role="alert" className="mb-2 rounded-lg bg-red-50 p-2 text-red-700">{error}</p>}
-          <div className="flex justify-end gap-3 text-sm">
-            <button type="button" onClick={onClose} className="rounded-xl px-4 py-2 hover:bg-stone-50">Cancel</button>
+          <div className="flex flex-wrap justify-end gap-2 text-sm">
+            <button type="button" disabled={busy} onClick={onClose} className="rounded-xl px-4 py-2 hover:bg-stone-50">Cancel</button>
             <button type="submit" disabled={busy || !canSubmit}
               className="rounded-xl bg-action px-5 py-2.5 text-on-action hover:bg-action-hover disabled:opacity-50">
               {busy ? 'Saving…' : 'Create Schedule'}
@@ -194,6 +221,6 @@ export function ScheduleModal({
           </div>
         </div>
       </form>
-    </div>
+    </Dialog>
   )
 }

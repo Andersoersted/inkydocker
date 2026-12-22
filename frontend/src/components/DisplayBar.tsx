@@ -1,14 +1,18 @@
 import { ArrowUpRight, CalendarDays, ChevronRight, Monitor } from 'lucide-react'
 import type { Device, UpcomingRun } from '../api/client'
+import { hubDate, zoneHint } from '../api/time'
 import { DeliveryStatus } from './DeliveryStatus'
 import { DisplayFrame } from './DisplayFrame'
 
 export function nextRunLabel(run: UpcomingRun | null) {
   if (!run) return 'No upcoming runs'
   const time = new Date(run.next_run_at)
-  const today = time.toDateString() === new Date().toDateString()
-  const at = time.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-  return today ? 'Next at ' + at : 'Next ' + time.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' · ' + at
+  const timeZone = run.timezone
+  const today = hubDate(time, timeZone) === hubDate(new Date(), timeZone)
+  const at = time.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', timeZone })
+  const zone = zoneHint(timeZone)
+  const day = today ? 'at' : time.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone }) + ' ·'
+  return 'Next ' + day + ' ' + at + (zone ? ' ' + zone : '')
 }
 
 export function Connection({ device }: { device: Device }) {
@@ -83,7 +87,7 @@ export function DisplayBar({ devices, selectedDeviceId, runs, onSelectDevice, on
                 </button>
                 <Connection device={device} />
               </div>
-              <p className="mt-1 flex items-center gap-1.5 text-xs text-stone-600 sm:text-[13px]">
+              <p className="mt-1 flex items-center gap-1.5 wrap-anywhere text-xs text-stone-600 sm:text-[13px]">
                 <CalendarDays className="size-3.5 shrink-0 text-action" />
                 {runs ? nextRunLabel(run ?? null) : device.resolution + ' · ' + device.orientation}
               </p>

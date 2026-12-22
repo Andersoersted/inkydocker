@@ -323,15 +323,18 @@ async fn proxy_strips_private_headers_streams_uploads_and_preserves_ranges() {
 #[tokio::test]
 async fn dashboard_forwards_only_small_known_invalidation_events() {
     let f = fixture().await;
-    let mut stream = reqwest::Client::builder()
+    let resp = reqwest::Client::builder()
         .no_proxy()
         .build()
         .unwrap()
         .get(format!("http://{}/api/v1/events", f.url))
+        .header("accept-encoding", "gzip, br")
         .send()
         .await
-        .unwrap()
-        .bytes_stream();
+        .unwrap();
+    // SSE must never be compressed or buffered even when Cloudflare/browsers send Accept-Encoding.
+    assert!(!resp.headers().contains_key("content-encoding"));
+    let mut stream = resp.bytes_stream();
     let (send, recv) = UnixDatagram::pair().unwrap();
     tokio::spawn(notifications(recv, f.changes.clone()));
     send.send(br#"{"topic":"unknown"}"#).await.unwrap();
@@ -388,4 +391,186 @@ async fn dashboard_login_protects_api_and_events_but_devices_authenticate_indepe
         .await
         .unwrap();
     assert_eq!(no_key.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn security_headers_rate_limiting_and_body_size_guard() {
+    let f =
+        protected_fixture(dashboard::Credentials::configured("owner", "secret").unwrap()).await;
+    let url = format!("http://{}", f.url);
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    // Unauthenticated probe gets security headers and does not trigger lockout.
+    let probe = client.get(format!("{url}/api/v1/devices")).send().await.unwrap();
+    assert_eq!(probe.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(probe.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(probe.headers()["x-frame-options"], "SAMEORIGIN");
+    assert_eq!(probe.headers()["referrer-policy"], "same-origin");
+
+    // Repeated wrong credentials trigger 429 rate limiting.
+    for _ in 0..10 {
+        let resp = client
+            .get(format!("{url}/api/v1/devices"))
+            .basic_auth("owner", Some("wrong"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+    let blocked = client
+        .get(format!("{url}/api/v1/devices"))
+        .basic_auth("owner", Some("secret"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(blocked.headers().contains_key("retry-after"));
+
+    // Oversized Content-Length is rejected at the Rust edge before proxying.
+    let f2 = fixture().await;
+    let oversized = client
+        .post(format!("http://{}/echo", f2.url))
+        .header("content-length", (DEFAULT_MAX_BODY_BYTES + 1).to_string())
+        .body("x")
+        .send()
+        .await;
+    // Either reqwest rejects mismatched Content-Length or server returns 413; verify direct limit with small hub cap.
+    let _ = oversized;
+
+    let path = PathBuf::from(format!("/tmp/inky-cap-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let uds = UnixListener::bind(&path).unwrap();
+    let backend = Router::new().route("/echo", post(|body: Bytes| async move { body }));
+    tokio::spawn(axum::serve(uds, backend).into_future());
+    let mut hub = Hub::new(path.clone(), HeaderValue::from_static("test-private")).unwrap();
+    hub.max_body_bytes = 16;
+    let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cap_url = format!("http://{}", tcp.local_addr().unwrap());
+    tokio::spawn(axum::serve(tcp, hub.router()).into_future());
+
+    let too_big = client
+        .post(format!("{cap_url}/echo"))
+        .body(vec![b'a'; 32])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(too_big.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
+async fn direct_rust_static_spa_and_thumbnail_serving_with_fallback() {
+    let base = std::env::temp_dir().join(format!("inky-static-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let frontend = base.join("dist");
+    let assets = frontend.join("assets");
+    let media = base.join("images");
+    let thumbs = media.join("thumbnails");
+    std::fs::create_dir_all(&assets).unwrap();
+    std::fs::create_dir_all(&thumbs).unwrap();
+
+    std::fs::write(frontend.join("index.html"), "<!doctype html><html><body>SPA</body></html>").unwrap();
+    std::fs::write(assets.join("app.js"), "console.log('fast');").unwrap();
+    std::fs::write(media.join("cat.jpg"), b"raw-jpeg").unwrap();
+    std::fs::write(thumbs.join("cat.webp"), b"RIFF-fast-webp").unwrap();
+    std::fs::write(media.join("missing_thumb.jpg"), b"raw-jpeg-2").unwrap();
+
+    let sock = base.join("backend.sock");
+    let backend_hits = Arc::new(AtomicUsize::new(0));
+    let hits_clone = backend_hits.clone();
+    let backend = Router::new()
+        .route(
+            "/thumbnails/{name}",
+            get({
+                let hits = hits_clone.clone();
+                move |Path(name): Path<String>| {
+                    let hits = hits.clone();
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        format!("fallback:{name}")
+                    }
+                }
+            }),
+        )
+        .route(
+            "/media/{name}",
+            get(move |Path(name): Path<String>| {
+                let hits = hits_clone.clone();
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    format!("media-fallback:{name}")
+                }
+            }),
+        );
+    let uds = UnixListener::bind(&sock).unwrap();
+    tokio::spawn(axum::serve(uds, backend).into_future());
+
+    let mut hub = Hub::new(sock.clone(), HeaderValue::from_static("test-private")).unwrap();
+    hub.statics = static_files::StaticRoots::from_dirs(
+        Some(frontend.clone()),
+        Some(media.clone()),
+        Some(thumbs.clone()),
+    );
+    let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", tcp.local_addr().unwrap());
+    tokio::spawn(axum::serve(tcp, hub.router()).into_future());
+
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    // SPA root served directly in Rust with HTML CSP header.
+    let root = client.get(format!("{url}/")).send().await.unwrap();
+    assert_eq!(root.status(), StatusCode::OK);
+    assert!(root.headers().contains_key("content-security-policy"));
+    assert_eq!(root.text().await.unwrap(), "<!doctype html><html><body>SPA</body></html>");
+
+    // Hashed asset served via tower-http ServeDir with immutable caching and 304 support.
+    let js = client.get(format!("{url}/assets/app.js")).send().await.unwrap();
+    assert_eq!(js.status(), StatusCode::OK);
+    assert_eq!(js.headers()["cache-control"], "public, max-age=31536000, immutable");
+    let last_mod = js.headers()["last-modified"].to_str().unwrap().to_string();
+    let not_modified = client
+        .get(format!("{url}/assets/app.js"))
+        .header("if-modified-since", last_mod)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(not_modified.status(), StatusCode::NOT_MODIFIED);
+
+    // Fresh cached thumbnail served directly from Rust with private caching (no CDN caching of personal photos).
+    let thumb = client.get(format!("{url}/thumbnails/cat.jpg")).send().await.unwrap();
+    assert_eq!(thumb.status(), StatusCode::OK);
+    assert_eq!(thumb.headers()["content-type"], "image/webp");
+    assert_eq!(thumb.headers()["cache-control"], "private, max-age=86400");
+    assert_eq!(thumb.bytes().await.unwrap().as_ref(), b"RIFF-fast-webp");
+    assert_eq!(backend_hits.load(Ordering::SeqCst), 0);
+
+    // Missing thumbnail falls back transparently to Python backend.
+    let miss = client
+        .get(format!("{url}/thumbnails/missing_thumb.jpg"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(miss.status(), StatusCode::OK);
+    assert_eq!(miss.text().await.unwrap(), "fallback:missing_thumb.jpg");
+    assert_eq!(backend_hits.load(Ordering::SeqCst), 1);
+
+    // Browser-native media original served directly in Rust (no extra backend hit).
+    let media_resp = client.get(format!("{url}/media/cat.jpg")).send().await.unwrap();
+    assert_eq!(media_resp.status(), StatusCode::OK);
+    assert_eq!(media_resp.headers()["content-type"], "image/jpeg");
+    assert_eq!(media_resp.bytes().await.unwrap().as_ref(), b"raw-jpeg");
+    assert_eq!(backend_hits.load(Ordering::SeqCst), 1);
+
+    // Non-native HEIC with ?view=1 falls back transparently to Python for transcoding.
+    std::fs::write(media.join("phone.heic"), b"heic-bytes").unwrap();
+    let heic_view = client
+        .get(format!("{url}/media/phone.heic?view=1"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(heic_view.status(), StatusCode::OK);
+    assert_eq!(heic_view.text().await.unwrap(), "media-fallback:phone.heic");
+    assert_eq!(backend_hits.load(Ordering::SeqCst), 2);
+
+    let _ = std::fs::remove_dir_all(&base);
 }

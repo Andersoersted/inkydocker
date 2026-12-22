@@ -1,3 +1,4 @@
+import { useConfirmation } from './Dialog'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, Check, CircleCheck, Copy, ExternalLink, LoaderCircle, LockKeyhole, X } from 'lucide-react'
@@ -16,6 +17,7 @@ const phases = [
 ]
 
 export function PiWizard({ onClose, onDone }: { onClose: () => void; onDone: (id: number) => void }) {
+  const { ask, dialog } = useConfirmation()
   const [name, setName] = useState('')
   const [host, setHost] = useState('')
   const [username, setUsername] = useState('')
@@ -69,6 +71,7 @@ export function PiWizard({ onClose, onDone }: { onClose: () => void; onDone: (id
   }
 
   return <div className="mt-5 space-y-5 border-t border-stone-100 pt-5">
+    {dialog}
     <div className="flex items-center justify-between gap-3">
       <div>
         <p className="text-xs font-medium text-stone-500">Add Display · Step {job ? 3 : identity ? 2 : 1} of 3</p>
@@ -112,13 +115,17 @@ export function PiWizard({ onClose, onDone }: { onClose: () => void; onDone: (id
             {phase === 'waiting' && <p>If nothing changes, check that the Pi can reach the hub address on your network.</p>}
             {phase === 'connecting' && <p>The Pi has paired. Waiting for the live connection to open.</p>}
             {status.isError && <p role="alert">{status.error.message}</p>}
-            <button disabled={busy} className="text-xs font-medium underline" onClick={() => run(async () => {
-              if (!confirm('Cancel pairing? Installation already running on the Pi will continue.')) return
-              await api.revokeSetup(job)
-              localStorage.removeItem(storageKey)
-              setIdentity(undefined)
-              setCommand('')
-              setJob('')
+            <button disabled={busy} className="text-xs font-medium underline" onClick={() => ask({
+              question: 'Cancel pairing for ' + (status.data?.name || name || 'this Pi') + '?',
+              detail: 'An installation already running on the Pi will continue.',
+              action: 'Cancel pairing', cancelLabel: 'Keep pairing', destructive: true,
+              proceed: () => run(async () => {
+                await api.revokeSetup(job)
+                localStorage.removeItem(storageKey)
+                setIdentity(undefined)
+                setCommand('')
+                setJob('')
+              }),
             })}>Start over</button>
           </>}
         </div>

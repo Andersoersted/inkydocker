@@ -25,12 +25,22 @@ def _day(raw) -> date:
 
 
 def _entry(rule: ScheduleRule):
+    thumb = rule.content.to_dict()["thumbnail_url"] if rule.content else None
+    if not thumb and rule.playlist_content_ids:
+        first = db.session.get(ContentItem, rule.playlist_content_ids[0])
+        if first:
+            thumb = first.to_dict()["thumbnail_url"]
     return {
         "start": rule.time_block["start"],
         "content_id": rule.content_id,
+        "kind": rule.content.kind if rule.content else None,
         "album": rule.immich_album_id,
+        "photo_ids": rule.playlist_content_ids,
+        "playlist_all": bool(rule.rule_type == "playlist" and not rule.immich_album_id and rule.playlist_content_ids is None),
+        "playlist_tag": rule.playlist_tag,
+        "playlist_favorites_only": bool(rule.playlist_favorites_only),
         "title": rule.content.title if rule.content else rule.name,
-        "thumbnail": rule.content.to_dict()["thumbnail_url"] if rule.content else None,
+        "thumbnail": thumb,
         "minutes": rule.interval_minutes,
         "order": rule.playlist_order,
         "error": rule.last_message if rule.last_status in ("error", "waiting") else None,
@@ -84,8 +94,16 @@ def _build(plan, day, entries):
         rule = ScheduleRule(device_id=plan.device_id, time_block=block,
                             next_run_at=f"{plan.first_date}T{clock}", refresh_before_send=True)
         album_id = entry.get("album")
+        photo_ids = entry.get("photo_ids")
+        playlist_all = bool(entry.get("playlist_all"))
         if album_id is not None:
-            if not isinstance(album_id, str) or not album_id or entry.get("content_id") is not None:
+            if (
+                not isinstance(album_id, str)
+                or not album_id
+                or entry.get("content_id") is not None
+                or photo_ids is not None
+                or playlist_all
+            ):
                 raise ValueError("Choose a single photo source")
             album = db.session.scalar(db.select(ImmichAlbum).filter_by(
                 immich_album_id=album_id, enabled=True))
@@ -102,13 +120,57 @@ def _build(plan, day, entries):
             rule.rule_type = "playlist"
             rule.interval_minutes = minutes
             rule.playlist_order = order
+        elif photo_ids is not None or playlist_all:
+            if entry.get("content_id") is not None or (photo_ids is not None and playlist_all):
+                raise ValueError("Choose a single photo source")
+            minutes = entry.get("minutes", 180)
+            order = entry.get("order", "numeric")
+            if type(minutes) is not int or not 5 <= minutes <= 1440:
+                raise ValueError("Choose an interval from 5 minutes to 24 hours")
+            if order not in ("numeric", "shuffle"):
+                raise ValueError("Choose numeric order or shuffle")
+            rule.rule_type = "playlist"
+            rule.interval_minutes = minutes
+            rule.playlist_order = order
+            if photo_ids is not None:
+                if not isinstance(photo_ids, list) or not photo_ids or any(type(i) is not int for i in photo_ids):
+                    raise ValueError("Choose photos to rotate")
+                found = db.session.scalars(
+                    db.select(ContentItem.id).where(ContentItem.kind == "photo", ContentItem.id.in_(photo_ids))
+                ).all()
+                if len(found) != len(photo_ids):
+                    raise ValueError("Choose distinct photos from the Library")
+                rule.playlist_content_ids = photo_ids
+                default_title = f"Rotation · {len(photo_ids)} {'photo' if len(photo_ids) == 1 else 'photos'}"
+            else:
+                tag = (str(entry.get("playlist_tag") or "")).strip() or None
+                fav = bool(entry.get("playlist_favorites_only", False))
+                rule.playlist_tag = tag
+                rule.playlist_favorites_only = fav
+                if tag:
+                    default_title = f"Photos · #{tag}"
+                elif fav:
+                    default_title = "Favorite photos"
+                else:
+                    default_title = "All photos"
+            custom_title = str(entry.get("title") or "").strip()
+            rule.name = (custom_title or default_title)[:128]
         else:
             item_id = entry.get("content_id")
             item = db.session.get(ContentItem, item_id) if type(item_id) is int else None
             if not item:
                 raise ValueError("Select an item from the library")
+            minutes = entry.get("minutes")
+            if minutes is not None:
+                if item.kind not in ("widget", "webpage"):
+                    raise ValueError("Only albums, widgets, and webpages can repeat within a day")
+                if type(minutes) is not int or not 5 <= minutes <= 1440:
+                    raise ValueError("Choose an interval from 5 minutes to 24 hours")
+                rule.rule_type = "interval"
+                rule.interval_minutes = minutes
+            else:
+                rule.rule_type = "daily"
             rule.name = item.title[:128]
-            rule.rule_type = "daily"
             rule.content_id = item.id
         plan.rules.append(rule)
 
@@ -172,11 +234,19 @@ def save_plan(device_id):
             _build(plan, day, entries)
             _check_blocks(plan)
             for rule in plan.rules:
-                if current and rule.immich_album_id:
+                if current and rule.rule_type == "playlist":
                     start = rule.time_block["start"]
-                    old = next((r for r in current.rules if r.immich_album_id == rule.immich_album_id
-                                and r.time_block["start"] == origins.get(start, start)
-                                and r.playlist_order == rule.playlist_order), None)
+                    origin_start = origins.get(start, start)
+                    old = next((
+                        r for r in current.rules
+                        if r.rule_type == "playlist"
+                        and r.time_block["start"] == origin_start
+                        and r.immich_album_id == rule.immich_album_id
+                        and r.playlist_content_ids == rule.playlist_content_ids
+                        and r.playlist_tag == rule.playlist_tag
+                        and bool(r.playlist_favorites_only) == bool(rule.playlist_favorites_only)
+                        and r.playlist_order == rule.playlist_order
+                    ), None)
                     if old:
                         rule.last_playlist_content_id = old.last_playlist_content_id
                         rule.shuffle_seen = old.shuffle_seen

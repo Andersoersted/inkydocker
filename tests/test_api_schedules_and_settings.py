@@ -141,7 +141,11 @@ def test_upcoming_runs_only_send_next_enabled_summary_per_display(client, app, s
     from backend.extensions import db
     from backend.models import Device, ScheduleRule
 
-    assert client.get("/api/v1/schedules/upcoming").get_json() == {"runs": []}
+    from backend.services.time_helpers import get_timezone
+
+    zone = str(get_timezone())
+    assert client.get("/api/v1/schedules").get_json()["timezone"] == zone
+    assert client.get("/api/v1/schedules/upcoming").get_json() == {"runs": [], "timezone": zone}
     with app.app_context():
         other = Device(friendly_name="Kitchen", address="kitchen.local")
         db.session.add(other)

@@ -1,3 +1,4 @@
+import { Notice, useFeedback } from '../components/Feedback'
 import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useImmichAlbums } from '../components/ImmichAlbums'
@@ -19,7 +20,9 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
 
   const [settings, setSettings] = useState<AppSettings | null>(null)
   const [saving, setSaving] = useState(false)
-  const [toast, setToast] = useState<string | null>(null)
+  const feedback = useFeedback()
+  const [loadError, setLoadError] = useState('')
+  const [saveError, setSaveError] = useState('')
 
   // Immich state
   const [immichApiKey, setImmichApiKey] = useState('')
@@ -39,11 +42,6 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
     queryClient.setQueryData(['ai-status'], status)
   }
 
-  function showToast(msg: string) {
-    setToast(msg)
-    setTimeout(() => setToast(null), 3000)
-  }
-
   async function loadImmichData(tryRemote = true) {
     if (settings) void queryClient.invalidateQueries({ queryKey: ['immich-subscriptions'] })
     queryClient.invalidateQueries({ queryKey: ['schedules'] })
@@ -60,18 +58,24 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
   }
 
   async function load() {
-    const res = await api.getSettings()
-    setSettings(res.settings)
-    setModels(res.ai_models)
-    setAiStatus(res.ai_status)
-    const configured = Boolean(res.settings.immich_url && res.settings.immich_has_api_key)
-    await loadImmichData(configured)
+    setLoadError('')
+    try {
+      const res = await api.getSettings()
+      setSettings(res.settings)
+      setModels(res.ai_models)
+      setAiStatus(res.ai_status)
+      const configured = Boolean(res.settings.immich_url && res.settings.immich_has_api_key)
+      await loadImmichData(configured)
+    } catch (error) {
+      setLoadError((error as Error).message)
+    }
   }
 
   useEffect(() => {
     load()
   }, [])
 
+  if (loadError) return <Notice error retry={load}>Could not load settings. {loadError}</Notice>
   if (!settings) {
     return <div className="py-12 text-center text-sm text-stone-500">Loading settings…</div>
   }
@@ -80,6 +84,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
     e.preventDefault()
     if (!settings) return
     setSaving(true)
+    setSaveError('')
     try {
       const payload: Partial<AppSettings> & { immich_api_key?: string } = { ...settings }
       delete payload.ai_model
@@ -91,10 +96,9 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
       setSettings(res.settings)
       setAiStatus(res.ai_status)
       setImmichApiKey('')
-      showToast('Settings saved')
-      setAiError(null)
+      feedback.success('Settings saved')
     } catch (err) {
-      setAiError((err as Error).message)
+      setSaveError((err as Error).message)
     } finally {
       setSaving(false)
     }
@@ -128,7 +132,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
       })
       const res = await api.retagAll()
       setAiStatus(res.ai_status)
-      showToast(`Queued ${res.queued} photo(s) for AI tagging`)
+      feedback.success(`Queued ${res.queued} photo(s) for AI tagging`)
     } catch (err) {
       setAiError((err as Error).message)
     } finally {
@@ -268,15 +272,11 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
         </p>
       </div>
 
-      {toast && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-700">
-          <Check className="h-4 w-4" /> {toast}
-        </div>
-      )}
+      {feedback.toast}
 
       {/* Immich Photo Sync */}
       <div className="rounded-2xl border border-stone-200 bg-surface p-6">
-        <div className="mb-1 flex items-center justify-between gap-2">
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Images className="h-5 w-5 text-emerald-600" />
             <h2 className="text-base font-semibold text-stone-900">Immich Album Sync</h2>
@@ -295,15 +295,15 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
         </div>
         <p className="mb-4 text-xs text-stone-500">
           InkyDocker copies photos from subscribed albums into your Library. It never changes or deletes anything in Immich.
-          Open the album in Library and choose Rotate album to follow additions and removals on a display.
+          Testing the connection saves your Immich settings first. Open the album in Library and choose Rotate album to follow additions and removals on a display.
         </p>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs font-medium text-stone-600">
+            <label htmlFor="hub-immich-ip-server-url" className="mb-1 block text-xs font-medium text-stone-600">
               Immich IP / Server URL
             </label>
-            <input
+            <input id="hub-immich-ip-server-url"
               type="text"
               value={settings.immich_url}
               onChange={(e) => setSettings({ ...settings, immich_url: e.target.value })}
@@ -312,8 +312,8 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-stone-600">API Key</label>
-            <input
+            <label htmlFor="hub-api-key" className="mb-1 block text-xs font-medium text-stone-600">API Key</label>
+            <input id="hub-api-key"
               type="password"
               value={immichApiKey}
               onChange={(e) => setImmichApiKey(e.target.value)}
@@ -325,8 +325,8 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-stone-600">Image Quality</label>
-            <select
+            <label htmlFor="hub-image-quality" className="mb-1 block text-xs font-medium text-stone-600">Image Quality</label>
+            <select id="hub-image-quality"
               value={settings.immich_download_quality}
               onChange={(e) =>
                 setSettings({
@@ -341,10 +341,10 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-stone-600">
+            <label htmlFor="hub-auto-sync-interval-minutes" className="mb-1 block text-xs font-medium text-stone-600">
               Auto-Sync Interval (minutes)
             </label>
-            <input
+            <input id="hub-auto-sync-interval-minutes"
               type="number"
               min={0}
               value={settings.immich_sync_interval_minutes}
@@ -379,21 +379,12 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
             className="flex items-center gap-1.5 rounded-xl bg-action px-4 py-2 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${immichLoading ? 'animate-spin' : ''}`} />
-            {immichLoading ? 'Connecting…' : 'Test & Load Albums'}
+            {immichLoading ? 'Connecting…' : 'Save & test Immich'}
           </button>
         </div>
 
-        {immichNotice && (
-          <div
-            className={`mt-4 rounded-xl border px-4 py-2.5 text-xs ${
-              immichNotice.type === 'success'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                : 'border-red-200 bg-red-50 text-red-700'
-            }`}
-          >
-            {immichNotice.text}
-          </div>
-        )}
+        {immichNotice && <div className="mt-4"><Notice error={immichNotice.type === 'error'}>{immichNotice.text}</Notice></div>}
+        {albumQuery.isError && <Notice error retry={() => albumQuery.refetch()}>Could not load local albums.</Notice>}
 
         {/* Album subscription list */}
         {immichAlbums.length > 0 && (
@@ -517,7 +508,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
         </div>
 
         <p className="mb-3 text-xs leading-5 text-stone-500">
-          Select a model to save and download it now. Photos stay on your server.
+          Enabling tagging or selecting a model saves immediately. The selected model downloads when needed. Photos stay on your server.
         </p>
         <div className="grid gap-2 sm:grid-cols-3" role="group" aria-label="Photo tagging model">
           {models.map((model) => {
@@ -621,8 +612,8 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs font-medium text-stone-600">Browserless URL</label>
-            <input
+            <label htmlFor="hub-browserless-url" className="mb-1 block text-xs font-medium text-stone-600">Browserless URL</label>
+            <input id="hub-browserless-url"
               type="text"
               value={settings.browserless_url}
               onChange={(e) => setSettings({ ...settings, browserless_url: e.target.value })}
@@ -631,8 +622,8 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-stone-600">API Token (optional)</label>
-            <input
+            <label htmlFor="hub-api-token-optional" className="mb-1 block text-xs font-medium text-stone-600">API Token (optional)</label>
+            <input id="hub-api-token-optional"
               type="password"
               value={settings.browserless_token}
               onChange={(e) => setSettings({ ...settings, browserless_token: e.target.value })}
@@ -643,10 +634,11 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
         </div>
       </div>
 
+      {saveError && <Notice error>{saveError}</Notice>}
       <div className="flex justify-end">
         <button
           type="submit"
-          disabled={saving || aiBusy}
+          disabled={saving || aiBusy || immichLoading}
           className="rounded-xl bg-action px-6 py-2.5 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
         >
           {saving ? 'Saving…' : 'Save Settings'}

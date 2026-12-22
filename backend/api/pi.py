@@ -48,7 +48,9 @@ def defaults():
 
 @pi_bp.post("/identify")
 def identify():
-    data = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="Enter the Pi hostname or LAN address."), 400
     try:
         with pi_ssh.connection(str(data.get("host") or "").strip()) as (_, identity):
             return jsonify(identity)
@@ -58,7 +60,9 @@ def identify():
 
 @pi_bp.post("/setup")
 def setup():
-    data = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="Invalid setup request"), 400
     method = data.get("method")
     if method not in ("ssh", "command", "card"):
         return jsonify(error="Choose an installation method"), 400
@@ -202,7 +206,10 @@ def gateway(operation):
             managed_pi.observe(link, info.get("metrics"))
             db.session.commit()
             return response
-        if not link.session_id or link.session_id != request.headers.get("X-Inky-Session"):
+        provided_session = request.headers.get("X-Inky-Session", "")
+        if not link.session_id or not secrets.compare_digest(
+            link.session_id.encode(), provided_session.encode()
+        ):
             return jsonify(error="Connection replaced"), 409
         if operation == "heartbeat":
             return jsonify(changed=managed_pi.observe(link, data.get("metrics")))

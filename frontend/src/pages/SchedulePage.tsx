@@ -1,6 +1,9 @@
 import { useRef, useState } from 'react'
 import { DayPlanner } from '../components/DayPlanner'
-import type { LocalAlbum } from '../api/client'
+import type { ScheduleTarget } from '../App'
+import { Dialog, useConfirmation } from '../components/Dialog'
+import { Notice, useFeedback } from '../components/Feedback'
+import { hubDate, zoneHint } from '../api/time'
 import {
   Calendar,
   Clock,
@@ -13,21 +16,26 @@ import {
   Trash2,
 } from 'lucide-react'
 import { blockSummary, initialTiming, BlockTiming, timingPayload, type Timing } from '../components/BlockTiming'
+import { PhotoSource, type Source } from '../components/PhotoSource'
 import { api, type Device, type ScheduleRule } from '../api/client'
 import { albumLabel, useImmichAlbums } from '../components/ImmichAlbums'
 
 interface SchedulePageProps {
   devices: Device[]
-  initialDeviceId?: number
+  displayId?: number
+  loading: boolean
+  zone?: string
+  retry?: () => void
+  onSelectDisplay: (id: number) => void
   schedules: ScheduleRule[]
-  onOpenNew: (deviceId?: number) => void
+  onOpenNew: (target: ScheduleTarget) => void
   onChanged: () => void
 }
 
-function formatDateTime(iso: string): string {
+function formatDateTime(iso: string, timeZone?: string): string {
   try {
     return new Date(iso).toLocaleString(undefined, {
-      weekday: 'short',
+      timeZone, weekday: 'short',
       month: 'short',
       day: 'numeric',
       hour: '2-digit',
@@ -52,53 +60,57 @@ function ruleBadge(rule: ScheduleRule): string {
 
 export function SchedulePage(props: SchedulePageProps & {
   onOpenAdd: () => void
-  initialAlbum?: LocalAlbum
-  onAlbumHandled: () => void
+  initialTarget?: ScheduleTarget
+  onTargetHandled: () => void
 }) {
   const advanced = useRef<HTMLDetailsElement>(null)
   const [expanded, setExpanded] = useState(false)
-  const [selected, setSelected] = useState(props.initialDeviceId)
-  const displayId = props.devices.find(d => d.id === selected)?.id ?? props.devices[0]?.id
+  const { displayId, retry } = props
   return <div className="space-y-5">
-    <DayPlanner key={displayId} {...props} displayId={displayId} onSelectDisplay={setSelected} onAdvanced={() => {
+    {retry && <Notice error retry={retry}>Could not load advanced schedules.</Notice>}
+    <DayPlanner key={displayId} {...props} onAdvanced={() => {
       setExpanded(true)
       advanced.current?.scrollIntoView({ block: 'start' })
     }} />
     <details ref={advanced} className="scroll-mt-32 text-stone-700" open={expanded}
       onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary className="mb-4 py-2 text-sm font-medium">Advanced schedules{props.schedules.length ? ' (' + props.schedules.length + ')' : ''}</summary>
-      {expanded && <AdvancedSchedules key={displayId} {...props} initialDeviceId={displayId} />}
+      {expanded && !retry && (props.loading
+        ? <p role="status">Loading advanced schedules…</p>
+        : <AdvancedSchedules key={displayId} {...props} />)}
     </details>
   </div>
 }
 
-function AdvancedSchedules({ devices, schedules, initialDeviceId, onOpenNew, onChanged }: SchedulePageProps) {
+function AdvancedSchedules({ devices, schedules, displayId, onSelectDisplay, onOpenNew, onChanged, zone }: SchedulePageProps) {
   const { data: albums } = useImmichAlbums(schedules.some(rule => !!rule.immich_album_id))
   const albumSources = new Map(albums?.map(album => [
     album.immich_album_id,
     `${albumLabel(album, albums)} · ${album.asset_count} ${album.asset_count === 1 ? 'photo' : 'photos'}`,
   ]))
-  const [display, setDisplay] = useState(initialDeviceId?.toString() ?? '')
+  const [showAll, setShowAll] = useState(false)
+  const display = showAll ? '' : displayId?.toString() ?? ''
+  const feedback = useFeedback()
+  const { ask, dialog } = useConfirmation()
   const displays = new Map(devices.map(device => [String(device.id), device.friendly_name]))
   const visible = displays.has(display) ? schedules.filter(r => String(r.device_id) === display) : schedules
-  const [edit, setEdit] = useState<{ rule: ScheduleRule; timing: Timing } | null>(null)
+  const [edit, setEdit] = useState<{
+    rule: ScheduleRule
+    timing: Timing
+    ruleType: ScheduleRule['rule_type']
+    playlistOrder: 'numeric' | 'shuffle'
+    source: Source
+  } | null>(null)
   const [editError, setEditError] = useState('')
   const [busyId, setBusyId] = useState<number | null>(null)
-  const [toast, setToast] = useState<string | null>(null)
-
-  function showToast(msg: string) {
-    setToast(msg)
-    setTimeout(() => setToast(null), 3000)
-  }
-
   async function handleRunNow(rule: ScheduleRule) {
     setBusyId(rule.id)
     try {
       const result = await api.runSchedule(rule.id)
-      showToast(result.status === 'waiting' ? result.message : `Executed "${rule.name}"`)
+      feedback.success(result.status === 'waiting' ? result.message : `Executed "${rule.name}"`)
       onChanged()
     } catch (e) {
-      showToast(`Error: ${(e as Error).message}`)
+      feedback.failure(e)
     } finally {
       setBusyId(null)
     }
@@ -108,11 +120,28 @@ function AdvancedSchedules({ devices, schedules, initialDeviceId, onOpenNew, onC
     event.preventDefault()
     if (!edit) return
     setBusyId(edit.rule.id)
+    const isPlaylist = edit.rule.rule_type === 'playlist'
+    const effectiveRuleType = isPlaylist
+      ? 'playlist'
+      : edit.timing.limited && edit.ruleType !== 'interval'
+        ? 'daily'
+        : edit.ruleType
     try {
-      await api.updateSchedule(edit.rule.id, timingPayload(edit.timing))
+      const playlistPatch = isPlaylist ? {
+        playlist_order: edit.playlistOrder,
+        immich_album_id: edit.source.mode === 'immich' ? edit.source.album : null,
+        playlist_content_ids: edit.source.mode === 'picked' ? edit.source.ids : null,
+        playlist_tag: edit.source.mode === 'all' ? edit.source.tag : null,
+        playlist_favorites_only: edit.source.mode !== 'picked' && edit.source.favorites,
+      } : {}
+      await api.updateSchedule(edit.rule.id, {
+        ...timingPayload(edit.timing),
+        rule_type: effectiveRuleType,
+        ...playlistPatch,
+      })
       setEdit(null)
       onChanged()
-      showToast('Schedule timing saved')
+      feedback.success('Schedule timing saved')
     } catch (e) {
       setEditError((e as Error).message)
     } finally {
@@ -125,25 +154,34 @@ function AdvancedSchedules({ devices, schedules, initialDeviceId, onOpenNew, onC
       await api.updateSchedule(rule.id, { enabled: !rule.enabled })
       onChanged()
     } catch (e) {
-      showToast((e as Error).message)
+      feedback.failure(e)
     }
   }
 
   async function handleSkip(rule: ScheduleRule) {
-    await api.skipSchedule(rule.id)
-    showToast(`Skipped next run for "${rule.name}"`)
-    onChanged()
+    try {
+      await api.skipSchedule(rule.id)
+      feedback.success('Skipped next run for ' + rule.name)
+      onChanged()
+    } catch (e) { feedback.failure(e) }
   }
 
-  async function handleDelete(rule: ScheduleRule) {
-    if (!confirm(`Delete schedule "${rule.name}"?`)) return
-    await api.deleteSchedule(rule.id)
-    onChanged()
+  function handleDelete(rule: ScheduleRule) {
+    ask({
+      question: `Delete “${rule.name}” for ${rule.device_name}?`,
+      action: 'Delete schedule', destructive: true,
+      proceed: async () => {
+        try {
+          await api.deleteSchedule(rule.id)
+          onChanged()
+          feedback.success('Schedule deleted')
+        } catch (e) { feedback.failure(e) }
+      },
+    })
   }
 
-  // Group upcoming active rules by next 7 days for visual timeline
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
+  const clock = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit' })
+  const today = new Date(hubDate(new Date(), zone) + 'T00:00:00')
   const days = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(today)
     d.setDate(today.getDate() + i)
@@ -161,7 +199,7 @@ function AdvancedSchedules({ devices, schedules, initialDeviceId, onOpenNew, onC
         </div>
         <button
           type="button"
-          onClick={() => onOpenNew(displays.has(display) ? Number(display) : undefined)}
+          onClick={() => onOpenNew({})} disabled={!devices.some(d => d.id === displayId)}
           className="flex items-center gap-2 rounded-xl bg-action px-4 py-2 text-sm font-medium text-on-action hover:bg-action-hover"
         >
           <Plus className="h-4 w-4" />
@@ -169,27 +207,73 @@ function AdvancedSchedules({ devices, schedules, initialDeviceId, onOpenNew, onC
         </button>
       </div>
 
-      {toast && (
-        <div className="rounded-xl bg-action px-4 py-2.5 text-sm text-on-action">{toast}</div>
-      )}
-
+      {dialog}
+      {feedback.message}
       {edit && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 p-4">
+        <Dialog titleId="timing-title" onClose={() => setEdit(null)} busy={busyId !== null} className="w-lg">
           <form onSubmit={saveTiming} className="max-h-[92vh] w-full max-w-lg space-y-4 overflow-auto rounded-2xl bg-surface p-6 shadow-2xl">
-            <h2 className="font-semibold">Edit timing · {edit.rule.name}</h2>
-            <BlockTiming fixed={edit.rule.rule_type !== 'playlist'} repeat={edit.rule.rule_type !== 'daily'} value={edit.timing} onChange={timing => setEdit({ ...edit, timing })} />
+            <h2 id="timing-title" className="font-semibold">Edit timing · {edit.rule.name}</h2>
+            {edit.rule.rule_type !== 'playlist' && (!edit.timing.limited || edit.rule.content_kind !== 'photo') && (
+              <label className="block text-xs font-medium text-stone-600">Recurrence
+                <select value={edit.ruleType}
+                  onChange={e => setEdit({ ...edit, ruleType: e.target.value as ScheduleRule['rule_type'] })}
+                  className="mt-1 w-full rounded-xl border border-stone-300 bg-surface px-3 py-2 text-sm text-stone-900">
+                  <option value="daily">{edit.timing.limited ? 'At the start of the block' : 'Daily'}</option>
+                  <option value="interval">Every few minutes or hours</option>
+                  {!edit.timing.limited && (
+                    <>
+                      <option value="once">One-Time</option>
+                      <option value="weekly">Weekly</option>
+                      <option value="monthly">Monthly</option>
+                    </>
+                  )}
+                </select>
+              </label>
+            )}
+            {edit.rule.rule_type === 'playlist' && (
+              <div className="space-y-3">
+                <PhotoSource source={edit.source} onChange={source => setEdit({ ...edit, source })} />
+                <fieldset>
+                  <legend className="mb-1 text-xs font-medium text-stone-600">Photo order</legend>
+                  <div className="grid grid-cols-2 gap-1 rounded-xl bg-stone-100 p-1">
+                    {([['numeric', 'Sequential'], ['shuffle', 'Shuffle']] as const).map(([value, label]) => (
+                      <button type="button" key={value} aria-pressed={edit.playlistOrder === value}
+                        onClick={() => setEdit({ ...edit, playlistOrder: value })}
+                        className={`rounded-lg py-2 text-xs font-medium ${edit.playlistOrder === value ? 'bg-surface text-stone-900 shadow-sm' : 'text-stone-600 hover:text-stone-900'}`}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
+              </div>
+            )}
+            <BlockTiming
+              fixed={false}
+              repeat={edit.rule.rule_type === 'playlist' || edit.ruleType === 'interval'}
+              value={edit.timing}
+              onChange={timing => {
+                const nextType = timing.limited && edit.rule.rule_type !== 'playlist'
+                  && (edit.rule.content_kind === 'photo' || edit.ruleType !== 'interval')
+                  ? 'daily'
+                  : edit.ruleType
+                setEdit({ ...edit, timing, ruleType: nextType })
+              }}
+            />
             {editError && <p role="alert" className="text-sm text-red-700">{editError}</p>}
             <div className="flex justify-end gap-3 text-sm">
               <button type="button" onClick={() => setEdit(null)}>Cancel</button>
               <button disabled={busyId !== null} className="rounded-xl bg-action px-4 py-2 text-on-action">Save timing</button>
             </div>
           </form>
-        </div>
+        </Dialog>
       )}
 
       {displays.size > 1 && (
-        <select aria-label="Filter plan by display" value={display} onChange={e => setDisplay(e.target.value)}
-          className="rounded-xl border border-stone-200 bg-surface px-3 py-2 text-sm text-stone-800">
+        <select aria-label="Filter plan by display" value={display} onChange={e => {
+          setShowAll(!e.target.value)
+          if (e.target.value) onSelectDisplay(Number(e.target.value))
+        }}
+          className="max-w-full rounded-xl border border-stone-200 bg-surface px-3 py-2 text-sm text-stone-800">
           <option value="">All displays</option>
           {[...displays].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>
@@ -198,26 +282,23 @@ function AdvancedSchedules({ devices, schedules, initialDeviceId, onOpenNew, onC
       {/* 7-Day Visual Strip */}
       <div className="rounded-2xl border border-stone-200 bg-surface p-4">
         <div className="mb-3 flex items-center gap-2 text-xs font-semibold tracking-wide text-stone-500 uppercase">
-          <Calendar className="h-4 w-4" /> Next 7 days
+          <Calendar className="h-4 w-4" /> Next 7 days {zoneHint(zone)}
         </div>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
           {days.map((day) => {
-            const dayEnd = new Date(day)
-            dayEnd.setDate(day.getDate() + 1)
+            const date = hubDate(day)
             const dayRules = visible.flatMap((rule) => {
               if (!rule.enabled) return []
               if (rule.time_block) {
-                const date = [day.getFullYear(), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0')].join('-')
                 const block = rule.time_block
                 if (date < block.first_date || !block.days.includes((day.getDay() + 6) % 7)) return []
-                return [{ ...rule, next_run_at: `${date}T${block.start}` }]
+                return [{ ...rule, start: block.start }]
               }
               const first = (rule.first_runs ?? [rule.next_run_at]).find((iso) => {
-                const dt = new Date(iso)
-                return dt >= day && dt < dayEnd
+                return hubDate(new Date(iso), zone) === date
               })
-              return first ? [{ ...rule, next_run_at: first }] : []
-            }).sort((a, b) => Date.parse(a.next_run_at) - Date.parse(b.next_run_at))
+              return first ? [{ ...rule, next_run_at: first, start: clock.format(new Date(first)) }] : []
+            }).sort((a, b) => a.start.localeCompare(b.start))
             const isToday = day.getTime() === today.getTime()
             return (
               <div
@@ -245,7 +326,7 @@ function AdvancedSchedules({ devices, schedules, initialDeviceId, onOpenNew, onC
                       <div className="truncate text-[10px] opacity-90">{r.device_name}</div>
                       <div className="text-[10px] opacity-85">
                         {r.time_block ? `${r.time_block.start}–${r.time_block.end}` : new Date(r.next_run_at).toLocaleTimeString(undefined, {
-                          hour: '2-digit',
+                          timeZone: zone, hour: '2-digit',
                           minute: '2-digit',
                         })}
                       </div>
@@ -313,7 +394,7 @@ function AdvancedSchedules({ devices, schedules, initialDeviceId, onOpenNew, onC
                   )}
                   {rule.time_block && <p className="mt-1 text-xs text-stone-700">{blockSummary(rule)}</p>}
                   <p className="mt-1 text-xs text-stone-500">
-                    Next run: <strong className="text-stone-700">{formatDateTime(rule.next_run_at)}</strong>
+                    Next run: <strong className="text-stone-700">{formatDateTime(rule.next_run_at, zone)}</strong>
                     {rule.last_status && (
                       <span
                         className={`ml-3 ${
@@ -327,16 +408,26 @@ function AdvancedSchedules({ devices, schedules, initialDeviceId, onOpenNew, onC
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5">
-                {(rule.time_block || rule.rule_type === 'playlist') && (
-                  <button type="button" className="rounded-xl border border-stone-200 px-3 py-1.5 text-xs hover:bg-stone-50"
-                    onClick={() => {
-                      setEditError('')
-                      setEdit({ rule, timing: initialTiming(rule.next_run_at.slice(0, 16), rule) })
-                    }}>
-                    Edit timing
-                  </button>
-                )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button type="button" className="rounded-xl border border-stone-200 px-3 py-1.5 text-xs hover:bg-stone-50"
+                  onClick={() => {
+                    setEditError('')
+                    setEdit({
+                      rule,
+                      timing: initialTiming(rule.next_run_at.slice(0, 16), rule),
+                      ruleType: rule.rule_type,
+                      playlistOrder: rule.playlist_order === 'shuffle' ? 'shuffle' : 'numeric',
+                      source: {
+                        mode: rule.immich_album_id ? 'immich' : rule.playlist_content_ids ? 'picked' : 'all',
+                        album: rule.immich_album_id ?? '',
+                        ids: rule.playlist_content_ids ?? [],
+                        tag: rule.playlist_tag ?? '',
+                        favorites: rule.playlist_favorites_only,
+                      },
+                    })
+                  }}>
+                  Edit timing
+                </button>
                 <button
                   type="button"
                   disabled={busyId === rule.id}

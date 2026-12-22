@@ -13,13 +13,19 @@ For hub-only changes, reuse the signed Pi packages in `backend/pi`. When the dis
 | Zero 2 W or newer, 32-bit Pi OS | same armhf package | ARMv6 baseline exercised. No physical 32-bit board tested |
 | Zero 2 W or newer, 64-bit Pi OS | arm64 | ARM64 Linux, verified worker imports on Trixie, live SSH and manual installers |
 
+## Check the dashboard locally
+
+After building the frontend, run `node tests/browser/consistency.cjs` from the repository root with `playwright-core` available to Node. Set `CHROMIUM` to a local Chromium executable if needed. The test intercepts all requests and exercises two displays at 320, 390, 768 and 1280 pixels in both themes. Set `SCREENSHOTS` to an output directory to keep the results. `FRONTEND_DIST_DIR` can point to an alternate frontend build.
+
+Run `python -m tests.browser.library` for the separate 5,000-photo journey through the local gateway and simulated Pi. This checks that the confirmed preview survives failed refreshes and that scheduling, cropping and photo comparison still work.
+
 ## Try a display on this Mac
 
 1. Open [the local dashboard](http://127.0.0.1:18501). The temporary Compose project starts with an empty library. Automatic tagging on upload is off for this test so a first photo won't trigger a large model download.
 2. On trusted, isolated Wi-Fi, open `dist/Connect Pi.command` in Finder. This optional launcher opens a temporary HTTP port on the Mac's private address for device traffic only. Leave its Terminal window open during testing. The dashboard stays on loopback. Photos and device credentials travel in cleartext on this test link. Use HTTPS for a permanent installation.
 3. With the Pi powered off, attach the panel. In Raspberry Pi Imager choose OS Lite Bookworm or Trixie. When uncertain which Zero you have, **32-bit** covers both Zero generations. Set Wi-Fi, username, password and SSH. Write the card, boot and wait for the network.
 4. Choose **Displays → Add Display → Hub address and manual SSH option**. Paste the address printed by the launcher into **Hub address reachable from the Pi**. Use **Get setup command** and run it once over SSH on the Pi. Keep the command private. Guided SSH is also available if Docker can reach the Pi by private IPv4. See [Pi setup](PI_SETUP.md).
-5. After the automatic restart, check the panel name and resolution. Select **Manage display → Show Info Card**, then send a landscape photo from the Library and try a portrait crop. Confirm that the physical image matches the crop, orientation and expected palette. Check **Send History** and compare the confirmed preview. A driver return cannot establish real colour accuracy.
+5. After the automatic restart, check the panel name and resolution. Select **Manage display → More → Show info card**, then send a landscape photo from the Library and try a portrait crop. Confirm that the physical image matches the crop, orientation and expected palette. Check **Send history** and compare the confirmed preview. A driver return cannot establish real colour accuracy.
 6. Schedule the same image twice. The second scheduled delivery should say **Unchanged** and the panel should stay still. A deliberate manual repeat should refresh. Close the bridge with Control-C, queue two photos, then reopen it. The newest should appear when the Pi reconnects. Keep the same hub address on subsequent tests.
 
 To stop the whole local test VM, close the bridge, then run `LIMA_HOME=/tmp/inky-dev/vm /tmp/inky-dev/lima/bin/limactl stop inky` when you have finished testing. The temporary VM and bridge are local testing conveniences. If the VM stops or its temporary files disappear, the Docker archive below remains usable. Use a fresh pairing for a different hub. The bridge does not enable remote update or reboot.

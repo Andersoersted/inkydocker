@@ -1,28 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
-  Activity,
-  ArrowLeft,
-  CalendarClock,
-  Cpu,
-  Download,
-  Eraser,
-  HardDrive,
-  History,
-  Image as ImageIcon,
-  Monitor,
-  Power,
-  RefreshCw,
-  RotateCw,
-  Settings,
-  Sparkles,
-  Terminal,
-  Thermometer,
-  Trash2,
-  Upload,
-  Wifi,
-  WifiOff,
+  ArrowLeft, CalendarClock, CalendarDays, Cpu, Download, Ellipsis, Eraser,
+  History, Images, Monitor, Power, RefreshCw, RotateCw, Settings, Sparkles, Terminal,
+  Trash2, Upload,
 } from 'lucide-react'
+import { useConfirmation } from './Dialog'
+import { Connection, DisplayedTitle } from './DisplayBar'
+import { PiDetails } from './DisplayWorkspace'
+import { localTimestamp } from '../api/time'
+import { Notice, useFeedback } from './Feedback'
 import { api, type Device, type NodeAction } from '../api/client'
 import { useNodeStatus } from '../api/useNodeStatus'
 import { DeliveryStatus } from './DeliveryStatus'
@@ -32,67 +19,28 @@ interface NodeControlPanelProps {
   device: Device
   onBack: () => void
   onChanged: () => void
+  onChooseContent: (id: number) => void
+  onViewSchedule: (id: number) => void
 }
 
-const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6']
+export const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6']
 
-type PanelTab = 'overview' | 'settings' | 'logs' | 'history'
+const tabs = [
+  ['overview', 'Overview', Monitor],
+  ['pi', 'Pi & updates', Cpu],
+  ['settings', 'Settings', Settings],
+  ['history', 'Send history', History],
+  ['logs', 'Logs', Terminal],
+] as const
 
-function formatUptime(seconds?: number | null): string {
-  if (!seconds || seconds < 0) return '—'
-  const d = Math.floor(seconds / 86400)
-  const h = Math.floor((seconds % 86400) / 3600)
-  const m = Math.floor((seconds % 3600) / 60)
-  if (d > 0) return `${d}d ${h}h ${m}m`
-  if (h > 0) return `${h}h ${m}m`
-  return `${m}m`
-}
-
-function MetricBar({
-  label,
-  value,
-  icon: Icon,
-  unit = '%',
-}: {
-  label: string
-  value?: number | null
-  icon: typeof Cpu
-  unit?: string
-}) {
-  const pct = typeof value === 'number' ? Math.max(0, Math.min(100, value)) : null
-  const barColor =
-    pct === null
-      ? 'bg-stone-200'
-      : pct > 85
-        ? 'bg-red-500'
-        : pct > 65
-          ? 'bg-amber-500'
-          : 'bg-emerald-500'
-
-  return (
-    <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-3">
-      <div className="mb-1.5 flex items-center justify-between text-xs">
-        <span className="flex items-center gap-1.5 font-medium text-stone-600">
-          <Icon className="h-3.5 w-3.5 text-stone-400" />
-          {label}
-        </span>
-        <span className="font-semibold text-stone-900">
-          {typeof value === 'number' ? `${value.toFixed(1)}${unit}` : '—'}
-        </span>
-      </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
-        <div className={`h-full rounded-full transition-all ${barColor}`} style={{ width: `${pct ?? 0}%` }} />
-      </div>
-    </div>
-  )
-}
-
-export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanelProps) {
-  const [tab, setTab] = useState<PanelTab>('overview')
-  const [previewTs, setPreviewTs] = useState(() => Date.now())
+export function NodeControlPanel({ device, onBack, onChanged, onChooseContent, onViewSchedule }: NodeControlPanelProps) {
+  const [tab, setTab] = useState<typeof tabs[number][0]>('overview')
+  const [more, setMore] = useState(false)
+  const { ask, dialog } = useConfirmation()
+  const feedback = useFeedback()
+  const [previewReload, setPreviewReload] = useState(0)
   const [previewFailed, setPreviewFailed] = useState(false)
   const [busyAction, setBusyAction] = useState<string | null>(null)
-  const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
   // Editable settings state
   const [friendlyName, setFriendlyName] = useState(device.friendly_name)
@@ -122,17 +70,15 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
     setResolution(device.resolution)
     setOrientation(device.orientation)
     setColor(device.color)
+  }, [device.id, device.friendly_name, device.address, device.resolution, device.orientation, device.color])
+
+  useEffect(() => {
     setAutoUpdateEnabled(device.auto_update_enabled)
     setAutoUpdateKind(device.auto_update_kind || 'both')
     setAutoUpdateDay(device.auto_update_day || 'sun')
     setAutoUpdateTime(device.auto_update_time || '03:00')
   }, [
     device.id,
-    device.friendly_name,
-    device.address,
-    device.resolution,
-    device.orientation,
-    device.color,
     device.auto_update_enabled,
     device.auto_update_kind,
     device.auto_update_day,
@@ -150,57 +96,60 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
   const historyQuery = useQuery({
     queryKey: ['node-history', device.id],
     queryFn: () => api.deviceHistory(device.id),
-    enabled: tab === 'history',
+    enabled: tab === 'history', retry: 1,
   })
 
   const liveDevice = device.managed ? device : (statusQuery.data?.device ?? device)
   const isOnline = liveDevice.online
-  const metrics = statusQuery.data?.metrics
   const info = statusQuery.data?.info
   const maintenanceDisabled = device.managed && info?.https !== true
   const current = !!info?.revision && info.revision === info.available_revision
-  useEffect(() => {
-    if (notice?.type !== 'ok') return
-    const timer = setTimeout(() => setNotice(null), 3000)
-    return () => clearTimeout(timer)
-  }, [notice])
-  useEffect(() => {
-    if (liveDevice.managed && liveDevice.last_sent_at) {
-      setPreviewFailed(false)
-      setPreviewTs(Date.now())
+  const name = '“' + liveDevice.friendly_name + '”'
+  const when = device.managed && !isOnline ? 'when it reconnects' : 'now'
+
+  function refresh() {
+    setPreviewFailed(false)
+    setPreviewReload(Date.now())
+    void statusQuery.refetch()
+    if (tab === 'history') void historyQuery.refetch()
+    if (tab === 'logs') void logsQuery.refetch()
+    onChanged()
+  }
+
+  function confirmAction(action: NodeAction) {
+    const check = device.managed && current
+    const actions = {
+      update: {
+        question: check ? `Check for updates on ${name}?` : `Update ${name} ${when}?`,
+        detail: check ? 'The installed software matches the current release.'
+          : device.managed ? 'The display app will restart. The current image will stay on screen.' : undefined,
+        action: check ? 'Check for updates' : isOnline || !device.managed ? 'Update now' : 'Queue update',
+      },
+      reboot: { question: `Restart the Pi for ${name} ${when}?`, detail: 'The display will be offline briefly.', action: 'Restart Pi' },
+      system_update: { question: `Update Raspberry Pi OS on ${name}?`, detail: 'The Pi will install system packages and restart.', action: 'Update OS' },
+      clear: { question: `Clear ${name} ${when}?`, detail: 'The screen will turn white. Your photos will stay in Library.', action: 'Clear screen', destructive: true },
+      test: { question: `Show the info card on ${name} ${when}?`, detail: 'This will replace the image on the display.', action: 'Show info card' },
     }
-  }, [liveDevice.managed, liveDevice.last_sent_at])
-
-  function flash(type: 'ok' | 'err', text: string) {
-    setNotice({ type, text })
+    ask({ ...actions[action], proceed: () => handleAction(action) })
   }
 
-  function updateConfirmation() {
-    const name = `“${liveDevice.friendly_name}”`
-    if (!device.managed) return `Update the display software on ${name} now?`
-    if (current) return `Check whether ${name} is still up to date?`
-    const when = isOnline ? 'now' : 'when it reconnects'
-    return `Update the display software on ${name} ${when}?\n\nYour current image will stay on screen while the display app restarts.`
-  }
-
-  async function handleAction(action: NodeAction, confirmText?: string) {
-    if (confirmText && !confirm(confirmText)) return
+  async function handleAction(action: NodeAction) {
     setBusyAction(action)
-    setNotice(null)
+    feedback.clear()
     try {
       const res = await api.runNodeAction(device.id, action)
       const msg =
         (typeof res.result?.message === 'string' && res.result.message) ||
         `Action '${action}' completed.`
-      flash('ok', msg)
+      feedback.success(msg)
       if (!device.managed && (action === 'clear' || action === 'test')) {
         setPreviewFailed(false)
-        setPreviewTs(Date.now())
+        setPreviewReload(Date.now())
       }
       statusQuery.refetch()
       onChanged()
     } catch (err) {
-      flash('err', (err as Error).message)
+      feedback.failure(err)
     } finally {
       setBusyAction(null)
     }
@@ -209,14 +158,14 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
   async function handleFlipOrientation() {
     const next = liveDevice.orientation === 'landscape' ? 'portrait' : 'landscape'
     setBusyAction('orientation')
-    setNotice(null)
+    feedback.clear()
     try {
       await api.updateDevice(device.id, { orientation: next, sync_remote: true })
-      flash('ok', `Orientation switched to ${next}.`)
+      feedback.success(`Orientation switched to ${next}.`)
       statusQuery.refetch()
       onChanged()
     } catch (err) {
-      flash('err', (err as Error).message)
+      feedback.failure(err)
     } finally {
       setBusyAction(null)
     }
@@ -227,18 +176,19 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
     e.target.value = ''
     if (!file) return
     setBusyAction('upload')
-    setNotice(null)
+    feedback.clear()
     try {
       await api.uploadDirectToNode(device.id, file)
-      flash('ok', device.managed ? 'Photo accepted for delivery.' : `Sent "${file.name}" to ${liveDevice.friendly_name}.`)
+      feedback.success(device.managed ? 'Queued for ' + liveDevice.friendly_name : `Sent "${file.name}" to ${liveDevice.friendly_name}.`)
       if (!device.managed) {
         setPreviewFailed(false)
-        setPreviewTs(Date.now())
+        setPreviewReload(Date.now())
       }
+      if (!device.managed) void statusQuery.refetch()
       if (tab === 'history') historyQuery.refetch()
       onChanged()
     } catch (err) {
-      flash('err', (err as Error).message)
+      feedback.failure(err)
     } finally {
       setBusyAction(null)
     }
@@ -247,7 +197,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
   async function handleSaveSettings(e: React.FormEvent) {
     e.preventDefault()
     setSavingSettings(true)
-    setNotice(null)
+    feedback.clear()
     try {
       const payload: Record<string, unknown> = {
         friendly_name: friendlyName,
@@ -262,11 +212,11 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
       }
       await api.updateDevice(device.id, payload)
       setApiToken('')
-      flash('ok', 'Node settings saved.')
+      feedback.success('Display settings saved.')
       statusQuery.refetch()
       onChanged()
     } catch (err) {
-      flash('err', (err as Error).message)
+      feedback.failure(err)
     } finally {
       setSavingSettings(false)
     }
@@ -275,7 +225,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
   async function handleSaveUpdateSchedule(e: React.FormEvent) {
     e.preventDefault()
     setSavingUpdateSchedule(true)
-    setNotice(null)
+    feedback.clear()
     try {
       await api.updateDevice(device.id, {
         auto_update_enabled: autoUpdateEnabled,
@@ -283,8 +233,7 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
         auto_update_day: autoUpdateDay,
         auto_update_time: autoUpdateTime,
       })
-      flash(
-        'ok',
+      feedback.success(
         autoUpdateEnabled
           ? `Scheduled updates saved (${autoUpdateDay} at ${autoUpdateTime}).`
           : 'Scheduled updates disabled.',
@@ -292,600 +241,422 @@ export function NodeControlPanel({ device, onBack, onChanged }: NodeControlPanel
       statusQuery.refetch()
       onChanged()
     } catch (err) {
-      flash('err', (err as Error).message)
+      feedback.failure(err)
     } finally {
       setSavingUpdateSchedule(false)
     }
   }
 
-  async function handleDelete() {
-    if (!confirm(`Remove "${liveDevice.friendly_name}" from InkyDocker?`)) return
-    await api.deleteDevice(device.id)
-    onChanged()
-    onBack()
+  function handleDelete() {
+    ask({
+      question: `Remove ${name} from InkyDocker?`, destructive: true, action: 'Remove display',
+      proceed: async () => {
+        try {
+          await api.deleteDevice(device.id)
+          onChanged()
+          onBack()
+        } catch (error) { feedback.failure(error) }
+      },
+    })
   }
 
+  const busy = busyAction !== null
+  const frameVersion = liveDevice.last_sent_at ? Date.parse(liveDevice.last_sent_at) : 0
+  const url = api.getNodePreviewUrl(device.id, frameVersion) + (previewReload ? '&reload=' + previewReload : '')
+  const preview = !previewFailed && (!device.managed || liveDevice.last_sent_at)
+    ? { url, title: 'Current e-ink screen',
+        hardware: true, onError: device.managed ? undefined : () => setPreviewFailed(true) }
+    : undefined
   return (
-    <div className="space-y-6">
-      {/* Top Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-stone-200 bg-surface p-5">
-        <div className="flex items-center gap-3.5">
-          <button
-            type="button"
-            onClick={onBack}
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-stone-200 text-stone-600 hover:bg-stone-100"
-            title="Back to Displays"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </button>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className="h-3 w-3 rounded-full"
-                style={{ backgroundColor: liveDevice.color }}
-              />
-              <h1 className="text-lg font-semibold text-stone-900">{liveDevice.friendly_name}</h1>
-              <span
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                  isOnline ? 'bg-emerald-50 text-emerald-700' : 'bg-stone-100 text-stone-500'
-                }`}
-              >
-                {isOnline ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
-                {isOnline ? 'Connected' : 'Offline'}
-              </span>
-              {liveDevice.node_version && (
-                <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-600">
-                  {liveDevice.node_version}
-                </span>
-              )}
+    <div className="mx-auto max-w-5xl space-y-4">
+      {dialog}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <button type="button" className="control size-11 shrink-0" aria-label="Back to Displays" onClick={onBack}><ArrowLeft /></button>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-3">
+              <h1 className="text-xl font-semibold wrap-anywhere sm:text-2xl">{liveDevice.friendly_name}</h1>
+              <Connection device={liveDevice} />
             </div>
-            <p className="mt-0.5 text-xs text-stone-500">
-              {liveDevice.address}
-              {liveDevice.hostname ? ` · ${liveDevice.hostname}` : ''} · {liveDevice.display_name} ·{' '}
-              {liveDevice.resolution} · {liveDevice.orientation}
-            </p>
+            <p className="text-sm text-stone-500">{liveDevice.resolution.replace('x', ' × ')} · <span className="capitalize">{liveDevice.orientation}</span></p>
           </div>
         </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setPreviewFailed(false)
-              setPreviewTs(Date.now())
-              statusQuery.refetch()
-            }}
-            disabled={statusQuery.isFetching}
-            className="flex items-center gap-1.5 rounded-xl border border-stone-200 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-100"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${statusQuery.isFetching ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-        </div>
+        <button type="button" aria-label="Refresh" onClick={refresh} className="control min-w-11 shrink-0"
+          disabled={statusQuery.isFetching || historyQuery.isFetching || logsQuery.isFetching}>
+          <RefreshCw className={statusQuery.isFetching ? 'animate-spin' : ''} /><span className="hidden sm:inline">Refresh</span>
+        </button>
       </div>
-
-      {liveDevice.managed && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-surface px-4 py-3 text-xs text-stone-600">
-          <div className="flex flex-wrap items-center gap-2" role="status">
-            <DeliveryStatus status={liveDevice.delivery_status} />
-            {liveDevice.maintenance ? <span>{liveDevice.maintenance === 'reboot' ? 'Restart' : 'Update'} {liveDevice.maintenance_status}</span>
-              : liveDevice.delivery_status === 'error' ? 'Refresh failed. See Recent Sends for details.'
-              : liveDevice.delivery_status === 'unchanged' ? 'The same image was already on the screen.'
-              : liveDevice.frame_pending ? 'Waiting for display confirmation…'
-              : liveDevice.last_sent_at ? 'Preview confirmed by the display.' : 'Ready for the first image.'}
-          </div>
-          <a className="font-medium underline" href={`http://${liveDevice.address}/`} target="_blank" rel="noreferrer">Open local status page ↗</a>
+      <div role="group" aria-label="Display sections"
+        className={'switches grid-cols-2 ' + (device.managed ? 'sm:grid-cols-4' : 'sm:grid-cols-5')}>
+        {tabs.filter(([key]) => !device.managed || key !== 'logs').map(([key, label, Icon]) =>
+          <button type="button" key={key} aria-pressed={tab === key} className="control"
+            onClick={() => { setTab(key); setMore(false); feedback.clear() }}>
+            <Icon /> {label}
+          </button>)}
+      </div>
+      {feedback.message}
+      {(statusQuery.isError || statusQuery.data?.error) &&
+        <Notice error retry={refresh}>{statusQuery.data?.error || 'Could not load Pi status.'}</Notice>}
+      {liveDevice.maintenance && <Notice>{liveDevice.maintenance === 'reboot' ? 'Restart' : 'Update'} {liveDevice.maintenance_status}</Notice>}
+      {tab === 'overview' && <>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1.35fr_1fr_1fr_.85fr]">
+          <button type="button" className="control primary" onClick={() => onChooseContent(device.id)}><Images /> Choose content</button>
+          <button type="button" className="control" onClick={() => onViewSchedule(device.id)}><CalendarDays /> Schedule</button>
+          <input ref={fileInputRef} type="file" accept="image/*" onChange={handleDirectUpload} hidden />
+          <button type="button" className="control" disabled={busy} onClick={() => fileInputRef.current?.click()}
+            title="Send a file without adding it to Library"><Upload /> {busyAction === 'upload' ? 'Sending…' : 'Send once'}</button>
+          <button type="button" className="control" aria-expanded={more} onClick={() => setMore(!more)}><Ellipsis /> More</button>
         </div>
-      )}
-      {notice && (
-        <div
-          className={`rounded-xl border px-4 py-3 text-sm ${
-            notice.type === 'ok'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : 'border-red-200 bg-red-50 text-red-700'
-          }`}
-        >
-          {notice.text}
-        </div>
-      )}
-
-      {statusQuery.data?.error && !isOnline && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
-          Could not reach node at <strong>{liveDevice.address}</strong>: {statusQuery.data.error}
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left: Live Screen Preview + Quick Display Controls */}
-        <div className="space-y-4 lg:col-span-5">
+        {more && <div className="grid gap-2 sm:grid-cols-3">
+          <button type="button" disabled={busy} onClick={handleFlipOrientation} className="control">
+            <RotateCw /> Flip to {liveDevice.orientation === 'landscape' ? 'portrait' : 'landscape'}
+          </button>
+          <button type="button" disabled={busy} onClick={() => confirmAction('test')} className="control"><Sparkles /> Show info card</button>
+          <button type="button" disabled={busy} onClick={() => confirmAction('clear')} className="control danger"><Eraser /> Clear screen</button>
+        </div>}
+        <figure className="managed-frame overflow-hidden rounded-2xl border border-stone-200 bg-surface">
+          <figcaption className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-5">
+            <div className="min-w-0">
+              <h2 className="font-semibold">{device.managed ? 'Last confirmed image' : preview ? 'Display preview' : 'Last sent'}</h2>
+              <div className="flex flex-wrap gap-x-1 text-sm text-stone-500">
+                <DisplayedTitle device={liveDevice} />
+                {liveDevice.last_sent_at && <span>· {localTimestamp(liveDevice.last_sent_at)}</span>}
+              </div>
+            </div>
+            <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-stone-600">
+              <DeliveryStatus status={liveDevice.delivery_status} />
+              {liveDevice.delivery_status === 'error'
+                ? <button type="button" className="text-action underline" onClick={() => setTab('history')}>See send history</button>
+                : liveDevice.frame_pending && 'Waiting for display confirmation…'}
+            </div>
+          </figcaption>
+          <DisplayFrame device={liveDevice} preview={preview} />
+        </figure>
+      </>}
+      {tab === 'pi' && (
+        <div className="space-y-4">
+          <div className="grid gap-4 md:grid-cols-2"><PiDetails device={liveDevice} status={statusQuery.data} /></div>
+          {/* Pi software Card */}
           <div className="rounded-2xl border border-stone-200 bg-surface p-5">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-stone-900">
-                <Monitor className="h-4 w-4 text-stone-500" />
-                Live Screen Preview
-              </h2>
-              <button
-                type="button"
-                onClick={() => {
-                  setPreviewFailed(false)
-                  setPreviewTs(Date.now())
-                }}
-                className="text-xs font-medium text-stone-500 hover:text-stone-900"
-              >
-                Reload
-              </button>
-            </div>
+            <h3 className="mb-1 text-sm font-semibold text-stone-900">Pi software</h3>
+            <p className="mb-4 text-xs text-stone-500">
+              {device.managed ? current ? 'Up to date' : info?.revision ? 'Update available' : 'Checking release…'
+                : 'Manage software on this Raspberry Pi.'}
+            </p>
 
-            {!previewFailed && (!liveDevice.managed || liveDevice.last_sent_at) ? (
-              <DisplayFrame device={liveDevice} preview={{
-                url: api.getNodePreviewUrl(device.id, previewTs), title: 'Current e-ink screen',
-                hardware: true, onError: () => setPreviewFailed(true),
-              }} />
-            ) : !liveDevice.managed && liveDevice.last_sent ? (
-              <DisplayFrame device={liveDevice} />
-            ) : (
-              <div className="flex aspect-5/3 flex-col items-center justify-center gap-2 rounded-xl bg-wall text-stone-500">
-                <ImageIcon className="h-8 w-8" />
-                <span className="text-xs">{device.managed && !liveDevice.last_sent_at ? 'Send a photo to see the first preview' : 'No live screen preview available'}</span>
-              </div>
+            {device.managed && info?.https === false && (
+              <p className="mb-3 text-xs text-amber-800">Updates and reboots require an HTTPS hub connection.</p>
             )}
-
-            {/* Quick Display Controls */}
-            <div className="mt-4 grid grid-cols-2 gap-2">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleDirectUpload}
-                className="hidden"
-              />
+            <div className={`grid grid-cols-1 gap-2.5 ${device.managed ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
               <button
                 type="button"
-                disabled={busyAction !== null}
-                onClick={() => fileInputRef.current?.click()}
-                className="col-span-2 flex items-center justify-center gap-2 rounded-xl bg-action px-4 py-2.5 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
+                disabled={busyAction !== null || maintenanceDisabled || !!liveDevice.maintenance}
+                onClick={() => confirmAction('update')}
+                className="flex items-center justify-center gap-1.5 rounded-xl border border-stone-200 px-3 py-2.5 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
               >
-                <Upload className="h-3.5 w-3.5" />
-                {busyAction === 'upload' ? 'Sending to display…' : 'Send Image Directly to Node'}
+                <Download className="h-3.5 w-3.5" />
+                {busyAction === 'update' ? 'Checking…' : device.managed && current ? 'Check for updates' : device.managed && !isOnline ? 'Queue update' : 'Update now'}
               </button>
 
+              {!device.managed && (
               <button
                 type="button"
                 disabled={busyAction !== null}
-                onClick={handleFlipOrientation}
-                className="flex items-center justify-center gap-1.5 rounded-xl border border-stone-200 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
+                onClick={() => confirmAction('system_update')}
+                className="flex items-center justify-center gap-1.5 rounded-xl border border-stone-200 px-3 py-2.5 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
               >
-                <RotateCw className="h-3.5 w-3.5" />
-                Flip to {liveDevice.orientation === 'landscape' ? 'Portrait' : 'Landscape'}
+                <RefreshCw className="h-3.5 w-3.5" />
+                {busyAction === 'system_update' ? 'Upgrading…' : 'OS Update'}
               </button>
 
+              )}
               <button
                 type="button"
-                disabled={busyAction !== null}
-                onClick={() => handleAction('test')}
-                className="flex items-center justify-center gap-1.5 rounded-xl border border-stone-200 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
+                disabled={busyAction !== null || maintenanceDisabled || !!liveDevice.maintenance}
+                onClick={() => confirmAction('reboot')}
+                className="flex items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
               >
-                <Sparkles className="h-3.5 w-3.5" />
-                {busyAction === 'test' ? 'Showing…' : 'Show Info Card'}
-              </button>
-
-              <button
-                type="button"
-                disabled={busyAction !== null}
-                onClick={() =>
-                  handleAction('clear', 'Clear the e-ink display to blank white?')
-                }
-                className="col-span-2 flex items-center justify-center gap-1.5 rounded-xl border border-stone-200 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
-              >
-                <Eraser className="h-3.5 w-3.5" />
-                {busyAction === 'clear' ? 'Clearing…' : 'Clear Screen'}
+                <Power className="h-3.5 w-3.5" />
+                {busyAction === 'reboot' ? 'Restarting…' : 'Restart Pi'}
               </button>
             </div>
           </div>
-        </div>
 
-        {/* Right: Telemetry + Tabs */}
-        <div className="space-y-4 lg:col-span-7">
-          {/* Sub-tabs */}
-          <div className="flex flex-wrap gap-1 rounded-2xl border border-stone-200 bg-surface p-1.5">
-            {(
-              [
-                ['overview', 'Telemetry & System', Activity],
-                ['settings', 'Node Settings', Settings],
-                ['logs', 'Live Logs', Terminal],
-                ['history', 'Send History', History],
-              ] as const
-            ).filter(([key]) => !device.managed || key !== 'logs').map(([key, label, Icon]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setTab(key)}
-                className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition ${
-                  tab === key
-                    ? 'bg-action text-on-action'
-                    : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {label}
-              </button>
-            ))}
-          </div>
-
-          {tab === 'overview' && (
-            <div className="space-y-4">
-              {/* Telemetry Card */}
-              <div className="rounded-2xl border border-stone-200 bg-surface p-5">
-                <div className="mb-3 flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-stone-900">System Telemetry</h3>
-                  {metrics?.supported && (
-                    <span className="text-xs text-stone-500">
-                      Uptime: {formatUptime(metrics.uptime_seconds)}
-                      {metrics.ip_address ? ` · ${metrics.ip_address}` : ''}
-                    </span>
-                  )}
-                </div>
-
-                {metrics?.supported ? (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <MetricBar label="CPU Usage" value={metrics.cpu_percent} icon={Cpu} />
-                    <MetricBar label="Memory" value={metrics.memory_percent} icon={Activity} />
-                    <MetricBar label="Disk Usage" value={metrics.disk_percent} icon={HardDrive} />
-                    <MetricBar
-                      label="CPU Temp"
-                      value={metrics.temperature_c}
-                      icon={Thermometer}
-                      unit="°C"
-                    />
-                  </div>
-                ) : (
-                  <div className="rounded-xl border border-dashed border-stone-200 bg-stone-50 px-4 py-6 text-center text-xs text-stone-500">
-                    {device.managed ? 'Waiting for the display to report its metrics.' : isOnline
-                      ? 'This node does not expose /api/v1/metrics. Update inky-node for live telemetry.'
-                      : 'Connect the node to view live CPU, memory, disk, and temperature metrics.'}
-                  </div>
-                )}
-              </div>
-
-              {/* System Administration Card */}
-              <div className="rounded-2xl border border-stone-200 bg-surface p-5">
-                <h3 className="mb-1 text-sm font-semibold text-stone-900">System Administration</h3>
-                <p className="mb-4 text-xs text-stone-500">
-                  {device.managed ? `Pi app ${String(info?.revision || '…').slice(0, 8)} · ${String(info?.os || 'Raspberry Pi OS')} · ${current ? 'Up to date' : info?.revision ? 'Update available' : 'Checking release'}`
-                    : 'Remote maintenance commands executed directly on this Raspberry Pi node.'}
+          {/* Scheduled OS & inky-node Updates Card */}
+          <div className="rounded-2xl border border-stone-200 bg-surface p-5">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div>
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-stone-900">
+                  <CalendarClock className="h-4 w-4 text-stone-500" />
+                  {device.managed ? 'Automatic display updates' : 'Automatic Pi updates'}
+                </h3>
+                <p className="mt-0.5 text-xs text-stone-500">
+                  {device.managed ? 'Install tested app and driver releases during this window. Security patches run separately on the Pi.'
+                    : 'Choose when this Pi installs software and system updates.'}
                 </p>
-
-                {device.managed && info?.https === false && (
-                  <p className="mb-3 text-xs text-amber-800">Updates and reboots require an HTTPS hub connection.</p>
-                )}
-                <div className={`grid grid-cols-1 gap-2.5 ${device.managed ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
-                  <button
-                    type="button"
-                    disabled={busyAction !== null || maintenanceDisabled || !!liveDevice.maintenance}
-                    onClick={() => handleAction('update', updateConfirmation())}
-                    className="flex items-center justify-center gap-1.5 rounded-xl border border-stone-200 px-3 py-2.5 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    {busyAction === 'update' ? 'Updating…' : 'Update now'}
-                  </button>
-
-                  {!device.managed && (
-                  <button
-                    type="button"
-                    disabled={busyAction !== null}
-                    onClick={() =>
-                      handleAction(
-                        'system_update',
-                        `Run OS package updates (apt upgrade) and reboot ${liveDevice.friendly_name}?`,
-                      )
-                    }
-                    className="flex items-center justify-center gap-1.5 rounded-xl border border-stone-200 px-3 py-2.5 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    {busyAction === 'system_update' ? 'Upgrading…' : 'OS Update'}
-                  </button>
-
-                  )}
-                  <button
-                    type="button"
-                    disabled={busyAction !== null || maintenanceDisabled || !!liveDevice.maintenance}
-                    onClick={() =>
-                      handleAction('reboot', `Reboot ${liveDevice.friendly_name} now?`)
-                    }
-                    className="flex items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
-                  >
-                    <Power className="h-3.5 w-3.5" />
-                    {busyAction === 'reboot' ? 'Rebooting…' : 'Reboot Node'}
-                  </button>
-                </div>
               </div>
-
-              {/* Scheduled OS & inky-node Updates Card */}
-              <div className="rounded-2xl border border-stone-200 bg-surface p-5">
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <div>
-                    <h3 className="flex items-center gap-2 text-sm font-semibold text-stone-900">
-                      <CalendarClock className="h-4 w-4 text-stone-500" />
-                      {device.managed ? 'Automatic display updates' : 'Scheduled OS & Node Updates'}
-                    </h3>
-                    <p className="mt-0.5 text-xs text-stone-500">
-                      {device.managed ? 'Install tested app and driver releases during this window. Security patches run separately on the Pi.'
-                        : 'Choose when this Pi installs software and system updates.'}
-                    </p>
-                  </div>
-                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-stone-700">
-                    <input
-                      type="checkbox"
-                      disabled={maintenanceDisabled}
-                      checked={!maintenanceDisabled && autoUpdateEnabled}
-                      onChange={(e) => setAutoUpdateEnabled(e.target.checked)}
-                      className="h-4 w-4 rounded border-stone-300"
-                    />
-                    Enabled
-                  </label>
-                </div>
-
-                <form onSubmit={handleSaveUpdateSchedule} className="space-y-3">
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <div>
-                      <label className="mb-1 block text-[11px] font-medium text-stone-600">
-                        What to Update
-                      </label>
-                      <select
-                        disabled={device.managed}
-                        value={autoUpdateKind}
-                        onChange={(e) =>
-                          setAutoUpdateKind(e.target.value as 'app' | 'os' | 'both')
-                        }
-                        className="w-full rounded-xl border border-stone-300 px-3 py-2 text-xs focus:border-action focus:outline-none"
-                      >
-                        <option value="both">inky-node + Raspberry Pi OS</option>
-                        <option value="os">Raspberry Pi OS only</option>
-                        <option value="app">Display app and driver</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] font-medium text-stone-600">
-                        Day
-                      </label>
-                      <select
-                        value={autoUpdateDay}
-                        onChange={(e) =>
-                          setAutoUpdateDay(e.target.value as Device['auto_update_day'])
-                        }
-                        className="w-full rounded-xl border border-stone-300 px-3 py-2 text-xs focus:border-action focus:outline-none"
-                      >
-                        <option value="daily">Every Day</option>
-                        <option value="sun">Sunday</option>
-                        <option value="mon">Monday</option>
-                        <option value="tue">Tuesday</option>
-                        <option value="wed">Wednesday</option>
-                        <option value="thu">Thursday</option>
-                        <option value="fri">Friday</option>
-                        <option value="sat">Saturday</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] font-medium text-stone-600">
-                        Time (Local)
-                      </label>
-                      <input
-                        type="time"
-                        value={autoUpdateTime}
-                        onChange={(e) => setAutoUpdateTime(e.target.value)}
-                        className="w-full rounded-xl border border-stone-300 px-3 py-2 text-xs focus:border-action focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <div className="text-[11px] text-stone-500">
-                      {liveDevice.last_update_at ? (
-                        <span>
-                          Last scheduled update:{' '}
-                          <strong>{new Date(liveDevice.last_update_at).toLocaleString()}</strong> (
-                          {liveDevice.last_update_status})
-                          {liveDevice.last_update_message
-                            ? ` — ${liveDevice.last_update_message}`
-                            : ''}
-                        </span>
-                      ) : (
-                        <span>No scheduled updates have run yet.</span>
-                      )}
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={savingUpdateSchedule || maintenanceDisabled}
-                      className="rounded-xl bg-action px-3.5 py-2 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
-                    >
-                      {savingUpdateSchedule ? 'Saving…' : 'Save Update Schedule'}
-                    </button>
-                  </div>
-                </form>
-              </div>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-stone-700">
+                <input
+                  type="checkbox"
+                  disabled={maintenanceDisabled}
+                  checked={!maintenanceDisabled && autoUpdateEnabled}
+                  onChange={(e) => setAutoUpdateEnabled(e.target.checked)}
+                  className="h-4 w-4 rounded border-stone-300"
+                />
+                Enabled
+              </label>
             </div>
-          )}
 
-          {tab === 'settings' && (
-            <div className="rounded-2xl border border-stone-200 bg-surface p-5">
-              <form onSubmit={handleSaveSettings} className="space-y-4">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-stone-600">
-                      Friendly Name
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={friendlyName}
-                      onChange={(e) => setFriendlyName(e.target.value)}
-                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-stone-600">
-                      Node Address
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      readOnly={device.managed}
-                      value={address}
-                      onChange={(e) => setAddress(e.target.value)}
-                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-stone-600">
-                      Resolution
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      readOnly={device.managed}
-                      value={resolution}
-                      onChange={(e) => setResolution(e.target.value)}
-                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-stone-600">
-                      Orientation
-                    </label>
-                    <select
-                      value={orientation}
-                      onChange={(e) => setOrientation(e.target.value as 'landscape' | 'portrait')}
-                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
-                    >
-                      <option value="landscape">Landscape</option>
-                      <option value="portrait">Portrait</option>
-                    </select>
-                  </div>
-                </div>
-
-                {!device.managed && (
+            <form onSubmit={handleSaveUpdateSchedule} className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-stone-600">
-                    Node API Token {liveDevice.has_token ? '(configured — leave blank to keep)' : '(optional)'}
+                  <label htmlFor="display-what-to-update" className="mb-1 block text-[11px] font-medium text-stone-600">
+                    What to Update
                   </label>
-                  <input
-                    type="password"
-                    value={apiToken}
-                    onChange={(e) => setApiToken(e.target.value)}
-                    placeholder={liveDevice.has_token ? '••••••••••••' : 'Bearer token if enabled on node'}
-                    className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
+                  <select id="display-what-to-update"
+                    disabled={device.managed}
+                    value={autoUpdateKind}
+                    onChange={(e) =>
+                      setAutoUpdateKind(e.target.value as 'app' | 'os' | 'both')
+                    }
+                    className="w-full rounded-xl border border-stone-300 px-3 py-2 text-xs focus:border-action focus:outline-none"
+                  >
+                    <option value="both">inky-node + Raspberry Pi OS</option>
+                    <option value="os">Raspberry Pi OS only</option>
+                    <option value="app">Display app and driver</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="display-day" className="mb-1 block text-[11px] font-medium text-stone-600">
+                    Day
+                  </label>
+                  <select id="display-day"
+                    value={autoUpdateDay}
+                    onChange={(e) =>
+                      setAutoUpdateDay(e.target.value as Device['auto_update_day'])
+                    }
+                    className="w-full rounded-xl border border-stone-300 px-3 py-2 text-xs focus:border-action focus:outline-none"
+                  >
+                    <option value="daily">Every Day</option>
+                    <option value="sun">Sunday</option>
+                    <option value="mon">Monday</option>
+                    <option value="tue">Tuesday</option>
+                    <option value="wed">Wednesday</option>
+                    <option value="thu">Thursday</option>
+                    <option value="fri">Friday</option>
+                    <option value="sat">Saturday</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="display-update-time" className="mb-1 block text-[11px] font-medium text-stone-600">
+                    Time (hub time)
+                  </label>
+                  <input id="display-update-time"
+                    type="time"
+                    value={autoUpdateTime}
+                    onChange={(e) => setAutoUpdateTime(e.target.value)}
+                    className="w-full rounded-xl border border-stone-300 px-3 py-2 text-xs focus:border-action focus:outline-none"
                   />
                 </div>
+              </div>
 
-                )}
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-stone-600">Badge Color</label>
-                  <div className="flex gap-2">
-                    {COLORS.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() => setColor(c)}
-                        className={`h-6 w-6 rounded-full ${
-                          color === c ? 'ring-2 ring-stone-900 ring-offset-2' : ''
-                        }`}
-                        style={{ backgroundColor: c }}
-                      />
-                    ))}
-                  </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="text-[11px] text-stone-500">
+                  {liveDevice.last_update_at ? (
+                    <span>
+                      Last update check:{' '}
+                      <strong>{localTimestamp(liveDevice.last_update_at)}</strong> (
+                      {liveDevice.last_update_status})
+                      {liveDevice.last_update_message
+                        ? ` — ${liveDevice.last_update_message}`
+                        : ''}
+                    </span>
+                  ) : (
+                    <span>No scheduled updates have run yet.</span>
+                  )}
                 </div>
-
-                <div className="flex items-center justify-between pt-2">
-                  <button
-                    type="button"
-                    onClick={handleDelete}
-                    className="flex items-center gap-1.5 rounded-xl border border-red-200 px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Remove Display
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={savingSettings}
-                    className="rounded-xl bg-action px-4 py-2 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
-                  >
-                    {savingSettings ? 'Saving…' : 'Save Changes'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
-
-          {tab === 'logs' && (
-            <div className="rounded-2xl border border-stone-200 bg-surface p-5">
-              <div className="mb-3 flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-stone-900">Node Logs</h3>
                 <button
-                  type="button"
-                  onClick={() => logsQuery.refetch()}
-                  className="flex items-center gap-1 text-xs font-medium text-stone-600 hover:text-stone-900"
+                  type="submit"
+                  disabled={savingUpdateSchedule || maintenanceDisabled}
+                  className="rounded-xl bg-action px-3.5 py-2 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
                 >
-                  <RefreshCw className={`h-3.5 w-3.5 ${logsQuery.isFetching ? 'animate-spin' : ''}`} />
-                  Refresh
+                  {savingUpdateSchedule ? 'Saving…' : 'Save Update Schedule'}
                 </button>
               </div>
-              {logsQuery.isLoading ? (
-                <div className="py-10 text-center text-xs text-stone-500">Loading logs…</div>
-              ) : logsQuery.error ? (
-                <div className="rounded-xl bg-red-50 p-3 text-xs text-red-700">
-                  {(logsQuery.error as Error).message}
-                </div>
-              ) : logsQuery.data?.supported ? (
-                <pre className="max-h-96 overflow-auto rounded-xl bg-stone-950 p-4 font-mono text-[11px] leading-relaxed text-slate-200">
-                  {logsQuery.data.lines.length > 0
-                    ? logsQuery.data.lines.join('\n')
-                    : '(No log entries returned)'}
-                </pre>
-              ) : (
-                <div className="rounded-xl border border-dashed border-stone-200 bg-stone-50 px-4 py-8 text-center text-xs text-stone-500">
-                  This node does not expose <code>/api/v1/admin/logs</code> yet.
-                </div>
-              )}
-            </div>
-          )}
+            </form>
+          </div>
+        </div>
+      )}
 
-          {tab === 'history' && (
-            <div className="rounded-2xl border border-stone-200 bg-surface p-5">
-              <h3 className="mb-3 text-sm font-semibold text-stone-900">Recent Sends</h3>
-              {historyQuery.isLoading ? (
-                <div className="py-8 text-center text-xs text-stone-500">Loading history…</div>
-              ) : (historyQuery.data?.history.length ?? 0) === 0 ? (
-                <div className="rounded-xl border border-dashed border-stone-200 bg-stone-50 py-8 text-center text-xs text-stone-500">
-                  No images sent to this display yet.
-                </div>
-              ) : (
-                <div className="divide-y divide-stone-100">
-                  {historyQuery.data?.history.map((row) => (
-                    <div key={row.id} className="flex items-center justify-between py-2.5 text-xs">
-                      <div>
-                        <p className="font-medium text-stone-800">
-                          {row.content_title || row.message || 'Image push'}
-                        </p>
-                        {device.managed && row.content_title && row.message && row.message !== row.content_title &&
-                          row.status !== 'error' && <p className="text-stone-600">{row.message}</p>}
-                        {row.status === 'error' && row.content_title && (
-                          <p className="text-red-700">{row.message}</p>
-                        )}
-                        {(row.completed_at || row.sent_at) && (
-                          <p className="text-[11px] text-stone-400">
-                            {new Date(row.completed_at || row.sent_at!).toLocaleString()}
-                          </p>
-                        )}
-                      </div>
-                      <DeliveryStatus status={row.status} />
-                    </div>
-                  ))}
-                </div>
-              )}
+      {tab === 'settings' && (
+        <div className="rounded-2xl border border-stone-200 bg-surface p-5">
+          <form onSubmit={handleSaveSettings} className="space-y-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="display-friendly-name" className="mb-1 block text-xs font-medium text-stone-600">
+                  Friendly Name
+                </label>
+                <input id="display-friendly-name"
+                  type="text"
+                  required
+                  value={friendlyName}
+                  onChange={(e) => setFriendlyName(e.target.value)}
+                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
+                />
+              </div>
+              <div>
+                <label htmlFor="display-address" className="mb-1 block text-xs font-medium text-stone-600">
+                  Display address
+                </label>
+                <input id="display-address"
+                  type="text"
+                  required
+                  readOnly={device.managed}
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
+                />
+              </div>
+              <div>
+                <label htmlFor="display-resolution" className="mb-1 block text-xs font-medium text-stone-600">
+                  Resolution
+                </label>
+                <input id="display-resolution"
+                  type="text"
+                  required
+                  readOnly={device.managed}
+                  value={resolution}
+                  onChange={(e) => setResolution(e.target.value)}
+                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
+                />
+              </div>
+              <div>
+                <label htmlFor="display-orientation" className="mb-1 block text-xs font-medium text-stone-600">
+                  Orientation
+                </label>
+                <select id="display-orientation"
+                  value={orientation}
+                  onChange={(e) => setOrientation(e.target.value as 'landscape' | 'portrait')}
+                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
+                >
+                  <option value="landscape">Landscape</option>
+                  <option value="portrait">Portrait</option>
+                </select>
+              </div>
+            </div>
+
+            {!device.managed && (
+            <div>
+              <label htmlFor="display-api-token" className="mb-1 block text-xs font-medium text-stone-600">
+                API token {liveDevice.has_token ? '(configured — leave blank to keep)' : '(optional)'}
+              </label>
+              <input id="display-api-token"
+                type="password"
+                value={apiToken}
+                onChange={(e) => setApiToken(e.target.value)}
+                placeholder={liveDevice.has_token ? '••••••••••••' : 'Bearer token if enabled on display'}
+                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
+              />
+            </div>
+
+            )}
+            <div>
+              <label className="mb-1 block text-xs font-medium text-stone-600">Badge Color</label>
+              <div className="flex flex-wrap gap-2">
+                {COLORS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setColor(c)}
+                    aria-label={'Badge color ' + c} aria-pressed={color === c}
+                    className={`h-7 w-7 rounded-full ${
+                      color === c ? 'ring-2 ring-stone-900 ring-offset-2' : ''
+                    }`}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              <button
+                type="button"
+                onClick={handleDelete}
+                className="flex items-center gap-1.5 rounded-xl border border-red-200 px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Remove display
+              </button>
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="rounded-xl bg-action px-4 py-2 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
+              >
+                {savingSettings ? 'Saving…' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {tab === 'logs' && (
+        <div className="rounded-2xl border border-stone-200 bg-surface p-5">
+          <h3 className="mb-3 text-sm font-semibold">Pi logs</h3>
+          {logsQuery.isLoading ? (
+            <div className="py-10 text-center text-xs text-stone-500">Loading logs…</div>
+          ) : logsQuery.error ? (
+            <Notice error retry={() => logsQuery.refetch()}>{logsQuery.error.message}</Notice>
+          ) : logsQuery.data?.supported ? (
+            <pre className="max-h-96 overflow-auto rounded-xl bg-stone-950 p-4 font-mono text-[11px] leading-relaxed text-slate-200">
+              {logsQuery.data.lines.length > 0
+                ? logsQuery.data.lines.join('\n')
+                : '(No log entries returned)'}
+            </pre>
+          ) : (
+            <div className="rounded-xl border border-dashed border-stone-200 bg-stone-50 px-4 py-8 text-center text-xs text-stone-500">
+              This display does not expose <code>/api/v1/admin/logs</code> yet.
             </div>
           )}
         </div>
-      </div>
+      )}
+
+      {tab === 'history' && (
+        <div className="rounded-2xl border border-stone-200 bg-surface p-5">
+          <h3 className="mb-3 text-sm font-semibold text-stone-900">Send history</h3>
+          {historyQuery.isLoading ? (
+            <div className="py-8 text-center text-xs text-stone-500">Loading history…</div>
+          ) : historyQuery.isError ? (
+            <Notice error retry={() => historyQuery.refetch()}>Could not load send history.</Notice>
+          ) : (historyQuery.data?.history.length ?? 0) === 0 ? (
+            <div className="rounded-xl border border-dashed border-stone-200 bg-stone-50 py-8 text-center text-xs text-stone-500">
+              No images sent to this display yet.
+            </div>
+          ) : (
+            <div className="divide-y divide-stone-100">
+              {historyQuery.data?.history.map((row) => (
+                <div key={row.id} className="flex items-center justify-between gap-3 py-2.5 text-sm wrap-anywhere">
+                  <div>
+                    <p className="font-medium text-stone-800">
+                      {row.content_title || row.message || 'Image push'}
+                    </p>
+                    {device.managed && row.content_title && row.message && row.message !== row.content_title &&
+                      row.status !== 'error' && <p className="text-stone-600">{row.message}</p>}
+                    {row.status === 'error' && row.content_title && (
+                      <p className="text-red-700">{row.message}</p>
+                    )}
+                    {(row.completed_at || row.sent_at) && (
+                      <p className="text-[11px] text-stone-400">
+                        {localTimestamp(row.completed_at || row.sent_at!)}
+                      </p>
+                    )}
+                  </div>
+                  <DeliveryStatus status={row.status} />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }

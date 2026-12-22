@@ -44,7 +44,7 @@ export function DisplayFrame({ device, compact, preview }: DisplayFrameProps) {
       ) : (
         <div className="flex aspect-5/3 w-full flex-col items-center justify-center gap-2 text-center text-sm text-stone-600">
           <Monitor className="size-5" />
-          {!compact && (url ? 'Preview unavailable' : 'No image yet')}
+          {!compact && (url || device.last_sent_at ? 'Preview unavailable' : 'No image yet')}
         </div>
       )}
     </div>

@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 import os
+import secrets
 from dotenv import load_dotenv
 
 load_dotenv()
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+_DEFAULT_SECRET_PLACEHOLDER = "change-me-in-production"
+
+
+def _resolve_secret_key() -> str:
+    raw = (os.environ.get("SECRET_KEY") or "").strip()
+    if not raw or raw == _DEFAULT_SECRET_PLACEHOLDER:
+        return secrets.token_hex(32)
+    return raw
 
 
 class Config:
-    SECRET_KEY = os.environ.get("SECRET_KEY", "change-me-in-production")
+    SECRET_KEY = _resolve_secret_key()
+    MAX_CONTENT_LENGTH = max(1, int(os.environ.get("MAX_UPLOAD_MB", "50"))) * 1024 * 1024
 
     DATA_FOLDER = os.environ.get("DATA_FOLDER", os.path.join(ROOT_DIR, "data"))
     MEDIA_FOLDER = os.environ.get("MEDIA_FOLDER", os.path.join(ROOT_DIR, "images"))

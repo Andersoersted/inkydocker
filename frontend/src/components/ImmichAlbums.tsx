@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { localTimestamp } from '../api/time'
+import { useFeedback } from './Feedback'
 import { useQuery } from '@tanstack/react-query'
 import { CalendarPlus, Images, LayoutGrid, RefreshCw } from 'lucide-react'
 import { api, type LocalAlbum } from '../api/client'
@@ -26,7 +28,7 @@ export function ImmichAlbums({ albums, selected, onSelect, onRotate, onRefresh }
   onRefresh: () => void
 }) {
   const [syncing, setSyncing] = useState<number>()
-  const [notice, setNotice] = useState('')
+  const feedback = useFeedback()
   const strip = useRef<HTMLDivElement>(null)
   useEffect(() => {
     function revealSelection() {
@@ -46,12 +48,13 @@ export function ImmichAlbums({ albums, selected, onSelect, onRotate, onRefresh }
 
   async function sync(album: LocalAlbum) {
     setSyncing(album.id)
-    setNotice('')
+    feedback.clear()
     try {
       const result = await api.syncImmichSubscription(album.id)
-      setNotice(result.errors[0] || `${result.subscription.name} · ${result.imported} added · ${result.removed} removed`)
+      if (result.errors.length) feedback.failure(result.errors[0])
+      else feedback.success(`${result.subscription.name} · ${result.imported} added · ${result.removed} removed`)
     } catch (error) {
-      setNotice((error as Error).message)
+      feedback.failure(error)
     } finally {
       setSyncing(undefined)
       onRefresh()
@@ -63,7 +66,7 @@ export function ImmichAlbums({ albums, selected, onSelect, onRotate, onRefresh }
       <div className="mb-2 flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-stone-800">Immich albums</h2>
         <select aria-label="Filter by Immich album" value={selected?.immich_album_id ?? ''}
-          onChange={event => { setNotice(''); onSelect(event.target.value) }}
+          onChange={event => { feedback.clear(); onSelect(event.target.value) }}
           className="max-w-[52%] rounded-lg border border-stone-200 bg-surface px-2 py-1 text-xs text-stone-700">
           <option value="">All albums</option>
           {albums.map(album => (
@@ -72,7 +75,7 @@ export function ImmichAlbums({ albums, selected, onSelect, onRotate, onRefresh }
         </select>
       </div>
       <div ref={strip} className="relative flex gap-2 overflow-x-auto pb-2">
-        <button type="button" aria-pressed={!selected} onClick={() => { setNotice(''); onSelect('') }}
+        <button type="button" aria-pressed={!selected} onClick={() => { feedback.clear(); onSelect('') }}
           className="flex shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-stone-200 bg-surface px-4 text-xs font-medium text-stone-600 aria-pressed:border-action aria-pressed:bg-action aria-pressed:text-on-action">
           <LayoutGrid className="h-4 w-4" /> All items
         </button>
@@ -81,7 +84,7 @@ export function ImmichAlbums({ albums, selected, onSelect, onRotate, onRefresh }
           const issue = ['error', 'warning'].includes(album.last_sync_status ?? '')
           return (
             <button type="button" key={album.id} aria-pressed={album.id === selected?.id} title={albumLabel(album, albums)}
-              onClick={() => { setNotice(''); onSelect(album.immich_album_id) }}
+              onClick={() => { feedback.clear(); onSelect(album.immich_album_id) }}
               className="flex w-60 shrink-0 items-center gap-3 rounded-xl border border-stone-200 bg-surface p-2 text-left transition hover:border-stone-400 aria-pressed:border-action aria-pressed:bg-tint">
               {cover
                 ? <img alt="" src={cover} loading="lazy" className="h-12 w-14 shrink-0 rounded-lg object-cover" />
@@ -105,7 +108,7 @@ export function ImmichAlbums({ albums, selected, onSelect, onRotate, onRefresh }
           <div className="min-w-0 flex-1 basis-44">
             <h3 className="break-words text-base font-semibold text-stone-900">{albumLabel(selected, albums)}</h3>
             <p className="text-xs text-stone-500">{selected.last_synced_at
-              ? `Last sync ${new Date(selected.last_synced_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`
+              ? `Last sync ${localTimestamp(selected.last_synced_at)}`
               : 'Waiting for first sync'}</p>
             {selected.last_sync_status !== 'success' && selected.last_sync_message &&
               <p className="mt-1 break-words text-xs text-amber-800">{selected.last_sync_message}</p>}
@@ -122,7 +125,7 @@ export function ImmichAlbums({ albums, selected, onSelect, onRotate, onRefresh }
           </div>
         </div>
       )}
-      {notice && <p role="status" className="mt-2 text-xs text-stone-700">{notice}</p>}
+      {feedback.message}
     </section>
   )
 }

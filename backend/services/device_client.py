@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -19,8 +20,16 @@ def normalize_device_url(address: str) -> str:
     addr = (address or "").strip().rstrip("/")
     if not addr:
         raise ValueError("Device address cannot be empty")
-    if not addr.startswith(("http://", "https://")):
+    if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in addr):
+        raise ValueError("Invalid device address")
+    if "://" in addr:
+        if not addr.startswith(("http://", "https://")):
+            raise ValueError("Device address must use http:// or https://")
+    else:
         addr = f"http://{addr}"
+    parts = urlsplit(addr)
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None:
+        raise ValueError("Invalid device address")
     return addr
 
 

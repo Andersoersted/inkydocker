@@ -343,3 +343,21 @@ def test_scheduled_node_updates(client, app, monkeypatch):
     assert updated["last_update_status"] == "success"
     assert updated["last_update_at"] is not None
 
+
+
+def test_send_once_does_not_keep_old_library_thumbnail(client, app, sample_device, monkeypatch):
+    from backend.extensions import db
+    from backend.models import Device
+    from tests.conftest import make_image_bytes
+
+    item = client.post("/api/v1/content/upload", data={"file": (make_image_bytes(), "lake.jpg")}).json["items"][0]
+    with app.app_context():
+        db.session.get(Device, sample_device).last_sent_content_id = item["id"]
+        db.session.commit()
+
+    monkeypatch.setattr("backend.api.devices.send_image_to_device", MagicMock())
+    response = client.post(f"/api/v1/devices/{sample_device}/upload", data={"file": (make_image_bytes(), "new.jpg")})
+    assert response.status_code == 200
+    assert response.json["device"]["last_sent_at"]
+    assert response.json["device"]["last_sent"] is None
+    assert client.get("/api/v1/content").json["total"] == 1

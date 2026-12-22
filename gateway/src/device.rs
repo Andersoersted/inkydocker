@@ -1,13 +1,13 @@
 //! Only authentication, bounded routing and connection state live here.
 //! The private Python API serializes all queue and authorization changes.
-use crate::{Change, Hub};
+use crate::{Change, Hub, security::client_ip_from_parts};
 use axum::{
     body::Bytes,
     extract::{
         State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
-    http::{HeaderMap, HeaderValue, StatusCode},
+    http::{Extensions, HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use inky_protocol::{ClientMessage, HEARTBEAT_SECS, MAX_FRAME, MAX_TEXT, ServerMessage};
@@ -75,12 +75,40 @@ impl Agent {
 pub(super) async fn pair(
     State(hub): State<Hub>,
     headers: HeaderMap,
+    extensions: Extensions,
     data: Bytes,
 ) -> Result<Response> {
-    let agent = Agent::new(hub, &headers)?;
+    let ip = client_ip_from_parts(&headers, &extensions);
+    if let Some(wait) = hub.limiter.retry_after(ip) {
+        return Ok((
+            StatusCode::TOO_MANY_REQUESTS,
+            [
+                (header::RETRY_AFTER, wait.to_string()),
+                (header::CACHE_CONTROL, "no-store".to_string()),
+            ],
+        )
+            .into_response());
+    }
+    let limiter = hub.limiter.clone();
+    let agent = match Agent::new(hub, &headers) {
+        Ok(agent) => agent,
+        Err(status) => {
+            if status == StatusCode::UNAUTHORIZED {
+                limiter.record_failure(ip);
+            }
+            return Err(status);
+        }
+    };
     let payload: Value = serde_json::from_slice(&data).map_err(|_| BAD)?;
-    let reply: Value = agent.rpc("pair", &payload).await?;
-    Ok(([("cache-control", "no-store")], axum::Json(reply)).into_response())
+    match agent.rpc::<Value>("pair", &payload).await {
+        Ok(reply) => Ok(([("cache-control", "no-store")], axum::Json(reply)).into_response()),
+        Err(status) => {
+            if status == StatusCode::UNAUTHORIZED {
+                limiter.record_failure(ip);
+            }
+            Err(status)
+        }
+    }
 }
 
 pub(super) async fn connect(

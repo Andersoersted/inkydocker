@@ -1,5 +1,7 @@
+import { localTimestamp } from '../api/time'
+import { Notice } from './Feedback'
 import { ArrowLeft, CalendarDays, ChevronRight, Cpu, Crop, Heart, Monitor, Send } from 'lucide-react'
-import { api, type ContentItem, type Device, type UpcomingRun } from '../api/client'
+import { api, type ContentItem, type Device, type NodeStatusResponse, type UpcomingRun } from '../api/client'
 import { useNodeStatus } from '../api/useNodeStatus'
 import { DeliveryStatus } from './DeliveryStatus'
 import { Connection, DisplayedTitle, nextRunLabel, ViewPi } from './DisplayBar'
@@ -34,26 +36,30 @@ export function DisplayWorkspace({
         </select>
         <Connection device={device} />
       </div>
-      <DisplayFrame device={device} preview={item ? {
-        url: api.previewUrl(item.id, device, version), title: item.title,
-      } : undefined} />
-      <div className="my-4 flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-xs text-stone-500">
-            {item ? 'Preview' : device.managed ? 'Last confirmed' : 'Last sent'} · {device.resolution} · {device.orientation}
-          </p>
-          <div className="mt-0.5 flex items-center text-base font-semibold" aria-live="polite">
-            {item ? <span className="break-all">{item.title}</span> : <DisplayedTitle device={device} />}
-            {item && <button type="button" className="gallery-action shrink-0" aria-pressed={item.favorite}
-              aria-label={'Favorite ' + item.title} onClick={() => onFavorite(item)}>
-              <Heart className={item.favorite ? 'size-4 fill-rose-500 text-rose-500' : 'size-4'} />
-            </button>}
-          </div>
+      <div className={item ? '' : 'room-summary flex items-center gap-3 sm:block'}>
+        <div className={item ? '' : 'w-24 shrink-0 sm:w-full'}>
+          <DisplayFrame device={device} preview={item ? {
+            url: api.previewUrl(item.id, device, version), title: item.title,
+          } : undefined} />
         </div>
-        {item ? (
-          <button type="button" className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-tint px-3 py-2 text-sm font-semibold text-action"
-            onClick={() => onOpenCrop(item)}><Crop className="size-4" /> Framing</button>
-        ) : <ViewPi device={device} onOpen={onViewPi} />}
+        <div className="my-3 flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 sm:my-4">
+          <div className="min-w-0">
+            <p className="text-xs text-stone-500">
+              {item ? 'Preview' : device.managed ? 'Last confirmed image' : 'Last sent'} · {device.resolution} · {device.orientation}
+            </p>
+            <div className="mt-0.5 flex items-center text-base font-semibold" aria-live="polite">
+              {item ? <span className="break-all">{item.title}</span> : <DisplayedTitle device={device} />}
+              {item && <button type="button" className="gallery-action shrink-0" aria-pressed={item.favorite}
+                aria-label={'Favorite ' + item.title} onClick={() => onFavorite(item)}>
+                <Heart className={item.favorite ? 'size-4 fill-rose-500 text-rose-500' : 'size-4'} />
+              </button>}
+            </div>
+          </div>
+          {item ? (
+            <button type="button" className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-tint px-3 py-2 text-sm font-semibold text-action"
+              onClick={() => onOpenCrop(item)}><Crop className="size-4" /> Framing</button>
+          ) : <ViewPi device={device} onOpen={onViewPi} />}
+        </div>
       </div>
       {item ? (
         <div className="flex flex-wrap justify-end gap-2 text-sm font-medium">
@@ -94,13 +100,8 @@ function Reading({ name, value }: { name: string; value?: string | number | null
 
 export function PiStatus({ device, onBack }: { device: Device; onBack: () => void }) {
   const status = useNodeStatus(device)
-  const { metrics, info, error } = status.data ?? {}
+  const error = status.data?.error
   const live = device.managed ? device : status.data?.device ?? device
-  const revision = String(info?.revision || '')
-  const software = revision && !live.node_version?.endsWith(' ' + revision)
-    ? [live.node_version, revision.slice(0, 8)].filter(Boolean).join(' · ') : live.node_version
-  const seen = live.last_seen_at
-  const lastContact = seen ? new Date(/(Z|[+-]\d\d:\d\d)$/.test(seen) ? seen : seen + 'Z').toLocaleString() : undefined
   return (
     <section>
       <button type="button" className="mb-4 inline-flex items-center gap-1 text-sm font-semibold text-action" onClick={onBack}>
@@ -111,7 +112,7 @@ export function PiStatus({ device, onBack }: { device: Device; onBack: () => voi
         <Connection device={live} />
         <DeliveryStatus status={live.delivery_status} />
       </div>
-      {(status.isError || error) && <p role="alert" className="mb-4 text-sm text-amber-800">{error || 'Could not load Pi status.'}</p>}
+      {(status.isError || error) && <Notice error retry={() => status.refetch()}>{error || 'Could not load Pi status.'}</Notice>}
       <div className="grid gap-4 md:grid-cols-[1.4fr_1fr]">
         <figure className="grid min-w-0 grid-rows-[1fr_auto] rounded-xl border border-stone-200 bg-surface">
           <DisplayFrame device={live} />
@@ -120,26 +121,45 @@ export function PiStatus({ device, onBack }: { device: Device; onBack: () => voi
           </figcaption>
         </figure>
         <div className="grid min-w-0 gap-4 sm:grid-cols-2 md:grid-cols-1">
-          <div className="rounded-xl border border-stone-200 bg-surface p-5">
-            <h2 className="mb-2 flex items-center gap-2 font-semibold"><Monitor className="size-4 text-action" /> Display</h2>
-            <dl>
-              <Reading name="Model" value={live.display_name} />
-              <Reading name="Resolution" value={live.resolution + ' · ' + live.orientation} />
-              <Reading name="Pimoroni Inky" value={String(info?.inky_version || '—')} />
-              <Reading name="Last contact" value={lastContact} />
-            </dl>
-          </div>
-          <div className="rounded-xl border border-stone-200 bg-surface p-5">
-            <h2 className="mb-2 flex items-center gap-2 font-semibold"><Cpu className="size-4 text-action" /> Raspberry Pi</h2>
-            <dl>
-              <Reading name="Software" value={software} />
-              <Reading name="CPU" value={metrics?.cpu_percent} />
-              <Reading name="Memory" value={metrics?.memory_percent} />
-              <Reading name="Storage" value={metrics?.disk_percent} />
-            </dl>
-          </div>
+          <PiDetails device={live} status={status.data} />
         </div>
       </div>
     </section>
   )
+}
+
+export function PiDetails({ device, status }: { device: Device; status?: NodeStatusResponse }) {
+  const { info, metrics } = status ?? {}
+  const revision = String(info?.revision || '')
+  const software = revision && !device.node_version?.endsWith(' ' + revision)
+    ? [device.node_version, revision.slice(0, 8)].filter(Boolean).join(' · ') : device.node_version
+  const uptime = metrics?.uptime_seconds
+  return <>
+    <div className="min-w-0 rounded-xl border border-stone-200 bg-surface p-5">
+      <h2 className="mb-2 flex items-center gap-2 font-semibold"><Monitor className="size-4 text-action" /> Display</h2>
+      <dl>
+        <Reading name="Model" value={device.display_name} />
+        <Reading name="Resolution" value={device.resolution + ' · ' + device.orientation} />
+        {info?.inky_version != null && <Reading name="Pimoroni Inky" value={String(info.inky_version)} />}
+        <Reading name="Address" value={device.address} />
+        {device.hostname && <Reading name="Hostname" value={device.hostname} />}
+        <Reading name="Last contact" value={device.last_seen_at ? localTimestamp(device.last_seen_at) : undefined} />
+      </dl>
+      {device.managed && <a className="text-sm font-medium text-action hover:underline" href={'http://' + device.address + '/'}
+        target="_blank" rel="noreferrer">Open local status page ↗</a>}
+    </div>
+    <div className="min-w-0 rounded-xl border border-stone-200 bg-surface p-5">
+      <h2 className="mb-2 flex items-center gap-2 font-semibold"><Cpu className="size-4 text-action" /> Raspberry Pi</h2>
+      <dl>
+        <Reading name="Software" value={software} />
+        {info?.os != null && <Reading name="OS" value={String(info.os)} />}
+        {metrics?.cpu_percent != null && <Reading name="CPU" value={metrics.cpu_percent} />}
+        {metrics?.memory_percent != null && <Reading name="Memory" value={metrics.memory_percent} />}
+        {metrics?.disk_percent != null && <Reading name="Storage" value={metrics.disk_percent} />}
+        {metrics?.temperature_c != null && <Reading name="CPU temperature" value={metrics.temperature_c + ' °C'} />}
+        {uptime != null && <Reading name="Uptime" value={Math.floor(uptime / 3600) + ' h ' + Math.floor(uptime / 60) % 60 + ' min'} />}
+      </dl>
+      {!metrics?.supported && <p className="text-sm text-stone-500">{status ? 'No metrics reported.' : 'Loading Pi status…'}</p>}
+    </div>
+  </>
 }
