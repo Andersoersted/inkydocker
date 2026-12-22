@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <style>
+    .bg { fill: #f2f6fb; }
+    .frame { fill: #172742; }
+    .mat { fill: #fffcf4; }
+    .sky { fill: #235bb9; }
+    .sun { fill: #fffcf4; }
+    .mtn-back { fill: #94b1df; }
+    .mtn-front { fill: #fffcf4; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #191e27; }
+      .frame { fill: #394d69; }
+      .sky { fill: #356ed0; }
+    }
+  </style>
+  <defs>
+    <clipPath id="sky-clip">
+      <rect x="19.5" y="24.5" width="31" height="22" rx="2" />
+    </clipPath>
+  </defs>
+  <rect class="bg" width="64" height="64" rx="15" />
+  <g transform="translate(8 14) rotate(-13 18 14)">
+    <rect width="34" height="26" rx="5" fill="#197c76" />
+  </g>
+  <g transform="translate(13 13) rotate(-5 19 14)">
+    <rect width="36" height="27" rx="5" fill="#f7bb41" />
+  </g>
+  <rect class="frame" x="14" y="19" width="42" height="33" rx="6" />
+  <rect class="mat" x="17" y="22" width="36" height="27" rx="3.5" />
+  <g clip-path="url(#sky-clip)">
+    <rect class="sky" x="19.5" y="24.5" width="31" height="22" rx="2" />
+    <circle class="sun" cx="27.5" cy="31.5" r="3.2" />
+    <path class="mtn-back" d="M19.5 46.5 L29.5 36.5 L37 43 L43.5 34.5 L50.5 43.5 V46.5 Z" />
+    <path class="mtn-front" d="M19.5 46.5 L28 38.8 L34.5 44 L41.5 36.5 L50.5 46.5 Z" />
+  </g>
+  <circle cx="23" cy="56" r="2" fill="#172742" />
+  <circle cx="29" cy="56" r="2" fill="#235bb9" />
+  <circle cx="35" cy="56" r="2" fill="#197c76" />
+  <circle cx="41" cy="56" r="2" fill="#f7bb41" />
+  <circle cx="47" cy="56" r="2" fill="#e04f3e" />
+</svg>

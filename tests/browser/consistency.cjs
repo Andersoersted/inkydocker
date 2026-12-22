@@ -34,7 +34,9 @@ async function review(browser, width, colorScheme) {
     const fail = () => route.fulfill({ status: 503, json: { error: 'Test failure' } })
     if (url.origin !== origin) return route.abort()
     if (p === '/') return route.fulfill({ path: path.join(dist, 'index.html') })
-    if (p.startsWith('/assets/')) return route.fulfill({ path: path.join(dist, p) })
+    if (p.startsWith('/assets/') || p.startsWith('/favicon') || p === '/apple-touch-icon.png' || p === '/site.webmanifest') {
+      return route.fulfill({ path: path.join(dist, p) })
+    }
     if (req.method() !== 'GET') {
       writes.push({ p, body: p.endsWith('/upload') ? req.postDataBuffer()?.length : req.postDataJSON() })
       if (p.endsWith('/settings')) {

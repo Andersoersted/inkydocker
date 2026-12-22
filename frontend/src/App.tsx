@@ -4,6 +4,7 @@ import { CalendarDays, Images, Monitor, Settings2 } from 'lucide-react'
 import { api, type ContentItem, type LocalAlbum } from './api/client'
 import { useDashboardEvents } from './api/events'
 import { AddContentModal } from './components/AddContentModal'
+import { BrandLogo } from './components/BrandLogo'
 import { CropStudioModal } from './components/CropStudioModal'
 import { Notice, useFeedback } from './components/Feedback'
 import { ScheduleModal } from './components/ScheduleModal'
@@ -86,10 +87,7 @@ export default function App() {
       {/* Top Bar */}
       <header className="sticky top-0 z-30 border-b border-stone-200 bg-surface">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-2 py-2 sm:flex-row sm:px-6 sm:py-3.5">
-          <div className="flex items-center gap-2.5 text-xl font-bold tracking-[-.055em]">
-            <span className="ink-logo" aria-hidden="true"><i /><i /><i /></span>
-            InkyDocker
-          </div>
+          <BrandLogo onClick={() => navigate('library')} />
 
           <nav aria-label="Hub" className="flex w-full items-center gap-1 sm:w-auto">
             {(
