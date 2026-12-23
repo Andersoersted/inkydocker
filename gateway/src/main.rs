@@ -34,7 +34,9 @@ use tokio::{
     sync::broadcast,
 };
 use tokio_stream::wrappers::BroadcastStream;
-use tower_http::{compression::CompressionLayer, limit::RequestBodyLimitLayer};
+use tower_http::{
+    compression::CompressionLayer, csrf::CsrfLayer, limit::RequestBodyLimitLayer,
+};
 
 const DEFAULT_MAX_BODY_BYTES: usize = 50 * 1024 * 1024;
 
@@ -93,6 +95,7 @@ impl Hub {
             .route("/api/v1/events", get(events))
             .fallback(proxy)
             .layer(RequestBodyLimitLayer::new(max_body))
+            .layer(CsrfLayer::new())
             .layer(CompressionLayer::new())
             .layer(axum::middleware::from_fn_with_state(
                 auth_state,

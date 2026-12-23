@@ -572,5 +572,31 @@ async fn direct_rust_static_spa_and_thumbnail_serving_with_fallback() {
     assert_eq!(heic_view.text().await.unwrap(), "media-fallback:phone.heic");
     assert_eq!(backend_hits.load(Ordering::SeqCst), 2);
 
+    // Cross-site browser mutation is rejected by tower-http 0.7 CsrfLayer before hitting Python.
+    let cross_site = client
+        .post(format!("{url}/api/v1/schedules"))
+        .header("sec-fetch-site", "cross-site")
+        .header("origin", "https://evil.example")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cross_site.status(), StatusCode::FORBIDDEN);
+    assert_eq!(backend_hits.load(Ordering::SeqCst), 2);
+
+    // Same-origin browser POST and non-browser device/API POST are permitted.
+    let same_origin = client
+        .post(format!("{url}/api/v1/schedules"))
+        .header("sec-fetch-site", "same-origin")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(same_origin.status(), StatusCode::NOT_FOUND);
+    let device_post = client
+        .post(format!("{url}/api/v1/devices/announce"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(device_post.status(), StatusCode::NOT_FOUND);
+
     let _ = std::fs::remove_dir_all(&base);
 }
