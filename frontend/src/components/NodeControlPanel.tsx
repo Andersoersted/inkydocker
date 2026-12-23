@@ -6,8 +6,8 @@ import {
   Trash2, Upload,
 } from 'lucide-react'
 import { useConfirmation } from './Dialog'
-import { Connection, DisplayedTitle } from './DisplayBar'
-import { PiDetails } from './DisplayWorkspace'
+import { Connection, DisplayedTitle } from './DisplayWall'
+import { PiDetails } from './PiStatus'
 import { localTimestamp } from '../api/time'
 import { Notice, useFeedback } from './Feedback'
 import { api, type Device, type NodeAction } from '../api/client'
@@ -275,7 +275,7 @@ export function NodeControlPanel({ device, onBack, onChanged, onChooseContent, o
           <button type="button" className="control size-11 shrink-0" aria-label="Back to Displays" onClick={onBack}><ArrowLeft /></button>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-3">
-              <h1 className="text-xl font-semibold wrap-anywhere sm:text-2xl">{liveDevice.friendly_name}</h1>
+              <h1 className="text-3xl leading-tight font-bold wrap-anywhere sm:text-4xl">{liveDevice.friendly_name}</h1>
               <Connection device={liveDevice} />
             </div>
             <p className="text-sm text-stone-500">{liveDevice.resolution.replace('x', ' × ')} · <span className="capitalize">{liveDevice.orientation}</span></p>
@@ -314,7 +314,7 @@ export function NodeControlPanel({ device, onBack, onChanged, onChooseContent, o
           <button type="button" disabled={busy} onClick={() => confirmAction('test')} className="control"><Sparkles /> Show info card</button>
           <button type="button" disabled={busy} onClick={() => confirmAction('clear')} className="control danger"><Eraser /> Clear screen</button>
         </div>}
-        <figure className="managed-frame overflow-hidden rounded-2xl border border-stone-200 bg-surface">
+        <figure className="managed-frame overflow-hidden rounded-[1.25rem] bg-surface">
           <figcaption className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-5">
             <div className="min-w-0">
               <h2 className="font-semibold">{device.managed ? 'Last confirmed image' : preview ? 'Display preview' : 'Last sent'}</h2>
@@ -337,7 +337,7 @@ export function NodeControlPanel({ device, onBack, onChanged, onChooseContent, o
         <div className="space-y-4">
           <div className="grid gap-4 md:grid-cols-2"><PiDetails device={liveDevice} status={statusQuery.data} /></div>
           {/* Pi software Card */}
-          <div className="rounded-2xl border border-stone-200 bg-surface p-5">
+          <div className="rounded-[1.25rem] bg-surface p-5">
             <h3 className="mb-1 text-sm font-semibold text-stone-900">Pi software</h3>
             <p className="mb-4 text-xs text-stone-500">
               {device.managed ? current ? 'Up to date' : info?.revision ? 'Update available' : 'Checking release…'
@@ -383,7 +383,7 @@ export function NodeControlPanel({ device, onBack, onChanged, onChooseContent, o
           </div>
 
           {/* Scheduled OS & inky-node Updates Card */}
-          <div className="rounded-2xl border border-stone-200 bg-surface p-5">
+          <div className="rounded-[1.25rem] bg-surface p-5">
             <div className="mb-3 flex items-center justify-between gap-2">
               <div>
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-stone-900">
@@ -478,7 +478,7 @@ export function NodeControlPanel({ device, onBack, onChanged, onChooseContent, o
                 <button
                   type="submit"
                   disabled={savingUpdateSchedule || maintenanceDisabled}
-                  className="rounded-xl bg-action px-3.5 py-2 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
+                  className="rounded-full bg-action px-3.5 py-2 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
                 >
                   {savingUpdateSchedule ? 'Saving…' : 'Save Update Schedule'}
                 </button>
@@ -489,7 +489,7 @@ export function NodeControlPanel({ device, onBack, onChanged, onChooseContent, o
       )}
 
       {tab === 'settings' && (
-        <div className="rounded-2xl border border-stone-200 bg-surface p-5">
+        <div className="rounded-[1.25rem] bg-surface p-5">
           <form onSubmit={handleSaveSettings} className="space-y-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
@@ -590,7 +590,7 @@ export function NodeControlPanel({ device, onBack, onChanged, onChooseContent, o
               <button
                 type="submit"
                 disabled={savingSettings}
-                className="rounded-xl bg-action px-4 py-2 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
+                className="rounded-full bg-action px-4 py-2 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
               >
                 {savingSettings ? 'Saving…' : 'Save Changes'}
               </button>
@@ -600,7 +600,7 @@ export function NodeControlPanel({ device, onBack, onChanged, onChooseContent, o
       )}
 
       {tab === 'logs' && (
-        <div className="rounded-2xl border border-stone-200 bg-surface p-5">
+        <div className="rounded-[1.25rem] bg-surface p-5">
           <h3 className="mb-3 text-sm font-semibold">Pi logs</h3>
           {logsQuery.isLoading ? (
             <div className="py-10 text-center text-xs text-stone-500">Loading logs…</div>
@@ -621,7 +621,7 @@ export function NodeControlPanel({ device, onBack, onChanged, onChooseContent, o
       )}
 
       {tab === 'history' && (
-        <div className="rounded-2xl border border-stone-200 bg-surface p-5">
+        <div className="rounded-[1.25rem] bg-surface p-5">
           <h3 className="mb-3 text-sm font-semibold text-stone-900">Send history</h3>
           {historyQuery.isLoading ? (
             <div className="py-8 text-center text-xs text-stone-500">Loading history…</div>

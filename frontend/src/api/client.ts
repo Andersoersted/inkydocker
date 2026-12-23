@@ -128,6 +128,8 @@ export interface PlanSlot {
   thumbnail: string | null
   content_id: number | null
   kind?: 'photo' | 'webpage' | 'widget' | null
+  /** Immich album a single photo belongs to. */
+  from_album?: string | null
   album: string | null
   photo_ids?: number[] | null
   playlist_all?: boolean

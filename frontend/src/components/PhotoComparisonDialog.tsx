@@ -112,7 +112,7 @@ export function PhotoComparisonDialog({ item, device, crop, onClose, onSent }: P
               </p>
               <button type="button" disabled={!!sending || waiting || !device.online || !!device.maintenance}
                 onClick={() => send(frame)}
-                className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-action px-3 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-50">
+                className="flex min-h-11 items-center justify-center gap-2 rounded-full bg-action px-3 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-50">
                 <Send className="size-4" /> {sending === frame.version.method ? 'Sending…' :
                   original ? 'Send Pimoroni Original' : 'Send hub version'}
               </button>

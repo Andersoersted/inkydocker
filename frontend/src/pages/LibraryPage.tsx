@@ -1,19 +1,20 @@
 import { useConfirmation } from '../components/Dialog'
 import { useFeedback, Notice } from '../components/Feedback'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowLeft, Check, CloudSun, Crop, Ellipsis, Globe, Heart, Image as ImageIcon, Plus, RefreshCw, Search, Send, Trash2,
+  CalendarPlus, Check, CloudSun, Crop, Ellipsis, Globe, Heart, Image as ImageIcon, Plus, RefreshCw, Search, Send, Trash2,
 } from 'lucide-react'
 import { api, type ContentItem, type Device, type LocalAlbum } from '../api/client'
-import { ImmichAlbums, useImmichAlbums } from '../components/ImmichAlbums'
-import { DisplayBar } from '../components/DisplayBar'
-import { DisplayWorkspace, PiStatus } from '../components/DisplayWorkspace'
+import { AlbumHeader, AlbumShelf, photoCount, useImmichAlbums } from '../components/ImmichAlbums'
+import { DisplayWall, wallColor } from '../components/DisplayWall'
+import { PiStatus } from '../components/PiStatus'
 import { ContentPager, useContentPage } from '../components/ContentPage'
 
 interface LibraryPageProps {
   position: React.RefObject<{ search: string; kind: string; favorite: boolean; album: string; page: number; scroll: number }>
-  startInRoom: boolean
+  startAtTop: boolean
+  notices: ReactNode
   displaysLoaded: boolean
   devices: Device[]
   selectedDeviceId: number | null
@@ -22,31 +23,28 @@ interface LibraryPageProps {
   onOpenAdd: () => void
   onOpenCrop: (item: ContentItem) => void
   onGoToDisplays: () => void
-  onGoToSchedule: (id: number) => void
+  onGoToSchedule: (id: number, item?: ContentItem) => void
+  onSchedulePhotos: (photos: ContentItem[]) => void
   onRefreshAll: () => void
 }
 
 const kinds = [['all', 'All'], ['photo', 'Photos'], ['widget', 'Smart Widgets'], ['webpage', 'Webpages']] as const
-const filterStyle = 'min-h-9 rounded-lg px-2 text-xs font-medium text-stone-600 hover:bg-stone-100 aria-pressed:bg-tint aria-pressed:font-semibold aria-pressed:text-action sm:px-3 sm:text-sm'
-const primary = 'inline-flex items-center gap-1.5 rounded-lg bg-action px-3.5 py-2.5 text-sm font-semibold text-on-action hover:bg-action-hover'
-
-interface Focus {
-  itemId?: number
-  fromRoom: boolean
-}
-
 export function LibraryPage({
   position, displaysLoaded, devices, selectedDeviceId, onSelectDevice, onRotateAlbum, onOpenAdd, onOpenCrop, onGoToDisplays,
-  onGoToSchedule, onRefreshAll, startInRoom,
+  onGoToSchedule, onSchedulePhotos, onRefreshAll, startAtTop, notices,
 }: LibraryPageProps) {
   const [kindFilter, setKindFilter] = useState(kinds.find(([kind]) => kind === position.current.kind)?.[0] ?? 'all')
   const [favOnly, setFavOnly] = useState(position.current.favorite)
   const [album, setAlbum] = useState(position.current.album)
   const [search, setSearch] = useState(position.current.search)
-  const restore = useRef(startInRoom ? 0 : position.current.scroll)
+  const restore = useRef(startAtTop ? 0 : position.current.scroll)
   const { ask, dialog } = useConfirmation()
   const feedback = useFeedback()
-  const [focus, setFocus] = useState<Focus | null>(startInRoom ? { fromRoom: true } : null)
+  // The photo being tried in the selected frame, and where to return on cancel.
+  const [previewId, setPreviewId] = useState<number>()
+  const returnTo = useRef<number>(undefined)
+  // Photos ticked for one schedule. They may come from several albums and pages.
+  const [picked, setPicked] = useState<ContentItem[]>([])
   const [piId, setPiId] = useState<number>()
   const [moreId, setMoreId] = useState<number>()
   const [sendingId, setSendingId] = useState<number | null>(null)
@@ -57,9 +55,6 @@ export function LibraryPage({
   const activeAlbum = albums.find(a => a.immich_album_id === album)
   const activeDevice = devices.find(d => d.id === selectedDeviceId)
   const pi = devices.find(d => d.id === piId)
-  // Preview, crop, scheduling and quick send must use the same target, even
-  // after choosing a different display in Crop Studio.
-  const room = focus ? activeDevice : undefined
   const { data: runs } = useQuery({
     queryKey: ['schedules', 'upcoming'],
     queryFn: api.upcomingRuns,
@@ -70,9 +65,9 @@ export function LibraryPage({
     kind: kindFilter, favorite: favOnly, album, search, perPage: 48, enabled: !pi, initialPage: position.current.page,
   })
   const selection = useQuery({
-    queryKey: ['content', 'item', focus?.itemId],
-    queryFn: () => api.getContent(focus!.itemId!).then(r => r.item),
-    enabled: !!room && !!focus?.itemId,
+    queryKey: ['content', 'item', previewId],
+    queryFn: () => api.getContent(previewId!).then(r => r.item),
+    enabled: !!activeDevice && !!previewId,
     retry: false,
   })
 
@@ -110,21 +105,31 @@ export function LibraryPage({
     }
   }, [moreId])
 
-  function openRoom(id: number) {
-    onSelectDevice(id)
-    setFocus({ fromRoom: true })
-    window.scrollTo(0, 0)
-  }
-
   function preview(item: ContentItem) {
     if (!activeDevice) return onOpenCrop(item)
     onSelectDevice(activeDevice.id)
-    setFocus({ itemId: item.id, fromRoom: !!room && !!focus?.fromRoom })
-    if (!room || window.innerWidth < 768) window.scrollTo(0, 0)
+    if (!previewId) returnTo.current = window.scrollY
+    setPreviewId(item.id)
+    window.scrollTo(0, 0)
   }
 
   function cancelPreview() {
-    setFocus(current => current?.fromRoom ? { fromRoom: true } : null)
+    setPreviewId(undefined)
+    if (returnTo.current !== undefined) window.scrollTo(0, returnTo.current)
+    returnTo.current = undefined
+  }
+
+  function openAlbum(id: string) {
+    setAlbum(id)
+    setKindFilter('all')
+    setFavOnly(false)
+    setSearch('')
+    setPreviewId(undefined)
+    window.scrollTo(0, 0)
+  }
+
+  function togglePicked(item: ContentItem) {
+    setPicked(current => current.some(p => p.id === item.id) ? current.filter(p => p.id !== item.id) : [...current, item])
   }
 
   async function handleQuickSend(item: ContentItem) {
@@ -137,10 +142,7 @@ export function LibraryPage({
       const delivery = await api.sendContent(item.id, activeDevice.id)
       feedback.success((delivery.status === 'queued' ? 'Queued for ' : 'Sent to ') + activeDevice.friendly_name)
       void client.invalidateQueries({ queryKey: ['devices'] })
-      if (focus?.itemId === item.id) {
-        setFocus(current => current !== focus ? current :
-          current.fromRoom ? { fromRoom: true } : null)
-      }
+      setPreviewId(current => current === item.id ? undefined : current)
     } catch (e) {
       feedback.failure(e)
     } finally {
@@ -166,7 +168,8 @@ export function LibraryPage({
       proceed: async () => {
         try {
           await api.deleteContent(item.id)
-          setFocus(current => current?.itemId === item.id ? null : current)
+          setPreviewId(current => current === item.id ? undefined : current)
+          setPicked(current => current.filter(p => p.id !== item.id))
           onRefreshAll()
           feedback.success('Item deleted')
         } catch (e) { feedback.failure(e) }
@@ -187,94 +190,75 @@ export function LibraryPage({
     }
   }
 
-  if (pi) return <PiStatus device={pi} onBack={() => setPiId(undefined)} />
+  if (pi) return <>
+    <div className="band" />
+    <div className="page" style={wallColor(devices, pi.id)}><PiStatus device={pi} onBack={() => setPiId(undefined)} /></div>
+  </>
 
   return (
-    <div>
-      {displaysLoaded && (room ? (
-        <button type="button" className="mb-4 inline-flex items-center gap-1 text-sm font-semibold text-action"
-          onClick={() => setFocus(null)}><ArrowLeft className="size-4" /> All displays</button>
-      ) : (
-        <DisplayBar devices={devices} selectedDeviceId={selectedDeviceId} runs={runs}
-          onSelectDevice={openRoom} onViewPi={viewPi} onGoToDisplays={onGoToDisplays} />
-      ))}
+    <>
+      <DisplayWall devices={devices} selectedDeviceId={selectedDeviceId} runs={runs} compact={!!album} loaded={displaysLoaded}
+        preview={previewId && selection.data ? { item: selection.data, version: selection.dataUpdatedAt } : undefined}
+        sending={sendingId !== null}
+        onSelectDevice={onSelectDevice} onViewPi={viewPi} onGoToDisplays={onGoToDisplays} onSchedule={onGoToSchedule}
+        onSend={handleQuickSend} onOpenCrop={onOpenCrop} onCancel={cancelPreview} />
       {dialog}
       {feedback.toast}
-      <div className={room ? 'room-layout' : undefined}>
-        {room && focus && (
-          focus.itemId && !selection.data ? (
-            <div className="mb-4 rounded-xl bg-surface p-6 text-sm">
-              {selection.isError ? <Notice error retry={() => selection.refetch()}>Could not load this item.</Notice>
-                : <p role="status">Loading preview…</p>}
-              {selection.isError && <button className="ml-3 text-action underline" onClick={cancelPreview}>Cancel</button>}
-            </div>
-          ) : (
-            <DisplayWorkspace
-              device={room} devices={devices} item={selection.data} version={selection.dataUpdatedAt}
-              run={runs && (runs.find(r => r.device_id === room.id) ?? null)} sending={sendingId !== null}
-              onSelectDevice={onSelectDevice}
-              onCancel={cancelPreview} onOpenCrop={onOpenCrop} onSend={handleQuickSend}
-              onFavorite={handleToggleFavorite}
-              onViewPi={viewPi} onSchedule={() => onGoToSchedule(room.id)}
-            />
-          )
-        )}
+      <main className="page">
+        {notices}
         <section className="min-w-0" aria-label="Content library">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <h1 className={room ? 'text-2xl font-semibold' : 'text-2xl font-semibold sm:text-3xl'}>Library</h1>
-            {!album && <button type="button" onClick={onOpenAdd} className={primary}>
-              <Plus className="size-4" /> Add Content
-            </button>}
-          </div>
-          {albumQuery.isError && <Notice error retry={() => albumQuery.refetch()}>Could not load local albums.</Notice>}
-          {albums.length > 0 && (
-            <ImmichAlbums albums={albums} selected={activeAlbum} onRotate={album => activeDevice ? onRotateAlbum(album) : feedback.failure("Choose a display first.")}
-              onRefresh={onRefreshAll} onSelect={id => {
-                setAlbum(id)
-                setKindFilter('all')
-                setFavOnly(false)
-                setSearch('')
-              }} />
-          )}
+          {previewId && selection.isError && <div className="mb-4">
+            <Notice error retry={() => selection.refetch()}>Could not load this item.</Notice>
+          </div>}
+          {albumQuery.isError && <div className="mb-4"><Notice error retry={() => albumQuery.refetch()}>Could not load local albums.</Notice></div>}
+          {activeAlbum && <AlbumHeader key={activeAlbum.id} album={activeAlbum} albums={albums} onBack={() => openAlbum('')} onSynced={onRefreshAll}
+            onRotate={() => activeDevice ? onRotateAlbum(activeAlbum) : feedback.failure('Choose a display first.')} />}
           {album && !activeAlbum && (
-            <button type="button" className="mb-4 text-sm underline" onClick={() => setAlbum('')}>Return to all items</button>
+            <button type="button" className="mb-4 min-h-11 font-semibold text-action underline" onClick={() => openAlbum('')}>Return to all items</button>
           )}
-          <div ref={gridStart} className="gallery-tools mb-5 scroll-mt-32 sm:scroll-mt-24">
-            <div className="flex flex-wrap items-center gap-0.5">
-              {!album && (room ? (
-                <select className="rounded-lg border border-stone-200 bg-surface px-2 py-2 text-sm" aria-label="Content type"
-                  value={kindFilter} onChange={e => setKindFilter(e.target.value as typeof kindFilter)}>
-                  {kinds.map(([key, title]) => <option key={key} value={key}>{key === 'all' ? 'All content' : title}</option>)}
-                </select>
-              ) : kinds.map(([key, label]) => (
-                <button key={key} type="button" aria-pressed={kindFilter === key} className={filterStyle}
-                  onClick={() => setKindFilter(key)}>
-                  {key === 'widget' && <span className="hidden sm:inline">Smart </span>}{key === 'widget' ? 'Widgets' : label}
+          <div className="gallery-tools mb-6">
+            {!album && <h1 className="text-4xl leading-tight font-bold max-sm:mr-auto">Library</h1>}
+            <div role="group" aria-label="Filter" className="underline-tabs -mx-3 flex items-center overflow-x-auto max-sm:order-1 max-sm:w-[calc(100%+1.5rem)] sm:mr-auto">
+              {!album && kinds.map(([key, label]) => (
+                <button key={key} type="button" aria-pressed={kindFilter === key} onClick={() => setKindFilter(key)}>
+                  {key === 'widget' && <span className="max-sm:hidden">Smart </span>}{key === 'widget' ? 'Widgets' : label}
                 </button>
-              )))}
-              <button type="button" aria-label="Favorites" title="Favorites" aria-pressed={favOnly}
-                onClick={() => setFavOnly(f => !f)} className={filterStyle + ' flex items-center gap-1.5'}>
-                <Heart className={`size-4 ${favOnly ? 'fill-rose-500 text-rose-500' : ''}`} />
-                {(!room || album) && <span className="hidden min-[380px]:inline">Favorites</span>}
-              </button>
+              ))}
+              <button type="button" aria-pressed={favOnly} onClick={() => setFavOnly(f => !f)}>Favorites</button>
             </div>
-            <label className={room ? 'relative min-w-32 flex-1' : 'relative w-full sm:w-auto'}>
-              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-stone-500" />
+            <label className="relative min-w-0 flex-1 basis-52 max-sm:order-2 sm:max-w-60">
+              <Search className="pointer-events-none absolute top-1/2 left-4 size-4.5 -translate-y-1/2 text-stone-500" />
               <input type="text" aria-label="Search Library" value={search} onChange={e => setSearch(e.target.value)}
                 placeholder="Search titles or AI tags…"
-                className="w-full rounded-lg border border-stone-200 bg-surface py-2 pr-3 pl-9 text-sm placeholder:text-stone-500 focus:border-action sm:w-56" />
+                className="h-11.5 w-full rounded-full bg-surface pr-4 pl-10.5 placeholder:text-stone-500" />
             </label>
+            {!album && <button type="button" onClick={onOpenAdd} className="wall-button primary">
+              <Plus className="size-4.5" /> Add Content
+            </button>}
           </div>
+          {!album && kindFilter !== 'widget' && kindFilter !== 'webpage' && !favOnly &&
+            <AlbumShelf albums={albums} search={search} onOpen={opened => openAlbum(opened.immich_album_id)} />}
+          {picked.length > 0 && (
+            <div role="status" className="sticky top-2 z-10 mb-6 flex flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-[2rem] bg-tint p-2.5 pl-5 shadow-sm">
+              <span className="text-lg font-bold">{photoCount(picked.length)} picked</span>
+              <span className="flex flex-wrap gap-2">
+                <button type="button" className="wall-button" onClick={() => setPicked([])}>Clear</button>
+                <button type="button" className="wall-button primary" disabled={!activeDevice} onClick={() => onSchedulePhotos(picked)}>
+                  <CalendarPlus className="size-4.5" /> {picked.length === 1 ? 'Schedule this' : 'Schedule these'}</button>
+              </span>
+            </div>
+          )}
+          <div ref={gridStart} className="scroll-mt-20" />
           {pending ? (
             <p role="status" className="py-12 text-center text-sm text-stone-500">Loading items…</p>
           ) : error ? (
             <Notice error retry={() => retry()}>Could not load the Library.</Notice>
           ) : album && !items.length && !favOnly && !search ? (
-            <div className="rounded-2xl border border-dashed border-stone-300 bg-surface px-4 py-12 text-center text-sm text-stone-600">
+            <div className="rounded-[1.25rem] bg-surface px-4 py-12 text-center text-sm text-stone-600">
               {activeAlbum?.asset_count ? 'No photos match these filters.' : 'Add photos to this album in Immich. They will appear here after sync.'}
             </div>
           ) : !items.length && (search || favOnly || kindFilter !== 'all') ? (
-            <div className="rounded-2xl border border-dashed border-stone-300 bg-surface p-8 text-center text-sm">
+            <div className="rounded-[1.25rem] bg-surface p-8 text-center text-sm">
               <p>No items match these filters.</p>
               <button type="button" className="control mt-3" onClick={() => {
                 setSearch('')
@@ -283,51 +267,56 @@ export function LibraryPage({
               }}>Clear filters</button>
             </div>
           ) : !items.length ? (
-            <div className="flex flex-col items-center rounded-2xl border border-dashed border-stone-300 bg-surface p-8 text-center">
+            <div className="flex flex-col items-center rounded-[1.25rem] bg-surface p-8 text-center">
               <ImageIcon className="mb-3 size-10 text-stone-400" />
               <p className="text-sm font-medium text-stone-700">Your Library is empty</p>
               <p className="mt-1 mb-4 text-xs text-stone-500">Upload photos, capture a webpage, or create a live weather/RSS smart widget.</p>
-              <button type="button" onClick={onOpenAdd} className={primary}>Add First Item</button>
+              <button type="button" onClick={onOpenAdd} className="wall-button primary">Add First Item</button>
             </div>
           ) : (
             <>
-              {pager.last > 1 && <div className="mb-4"><ContentPager pager={pager} /></div>}
               <div className="gallery-grid">
                 {items.map(item => (
                   <article key={item.id} className="gallery-tile min-w-0" onKeyDown={event => {
                     if (event.key === 'Escape') setMoreId(undefined)
                   }}>
                     <div className="relative">
-                      <button type="button" aria-label={'Preview ' + item.title} aria-pressed={room && focus?.itemId === item.id}
+                      <button type="button" aria-label={'Preview ' + item.title} aria-pressed={previewId === item.id}
                         onClick={() => preview(item)}
-                        className="block aspect-5/3 w-full overflow-hidden rounded-xl bg-stone-100 transition hover:ring-2 hover:ring-action aria-pressed:ring-2 aria-pressed:ring-action aria-pressed:ring-offset-2 aria-pressed:ring-offset-stone-50">
+                        className="block aspect-5/3 w-full overflow-hidden bg-stone-100 transition hover:ring-2 hover:ring-action aria-pressed:ring-4 aria-pressed:ring-action">
                         <img src={item.thumbnail_url} alt={item.title} loading="lazy" className="size-full object-cover" />
-                        {room && focus?.itemId === item.id && <span className="absolute top-2 left-2 rounded-full bg-action p-1 text-on-action"><Check className="size-4" /></span>}
                       </button>
+                      {item.kind === 'photo' && (
+                        <button type="button" aria-label={'Pick ' + item.title} aria-pressed={picked.some(p => p.id === item.id)}
+                          onClick={() => togglePicked(item)} className="group absolute top-0 left-0 grid size-11 place-items-center">
+                          <span className="grid size-6.5 place-items-center rounded-full border-2 border-white bg-[#03283048] text-transparent shadow group-hover:bg-[#032830a0] group-aria-pressed:bg-[#0b5563] group-aria-pressed:text-white">
+                            <Check className="size-4" strokeWidth={3.4} /></span>
+                        </button>
+                      )}
                     </div>
-                    <div className="gallery-caption relative mt-1 flex items-center">
-                      <h3 title={item.title} className="mr-auto flex min-w-0 items-center gap-1 text-sm font-semibold">
+                    <div className="gallery-caption relative mt-1.5 flex items-center">
+                      <h3 title={item.title} className="mr-auto flex min-w-0 items-center gap-1 text-lg leading-tight font-bold">
                         {item.kind === 'webpage' && <Globe className="size-4 shrink-0 text-stone-500" />}
                         {item.kind === 'widget' && <CloudSun className="size-4 shrink-0 text-stone-500" />}
                         <span className="truncate">{item.title}</span>
                       </h3>
-                      <button type="button" aria-label={sendingId === item.id ? 'Sending…' : activeDevice ? 'Send to ' + activeDevice.friendly_name : 'Send'}
-                        title={activeDevice ? 'Send to ' + activeDevice.friendly_name : 'Send'}
-                        disabled={sendingId !== null || !activeDevice} onClick={() => handleQuickSend(item)}
-                        className="gallery-action shrink-0 disabled:opacity-50">
-                        {sendingId === item.id ? <RefreshCw className="size-4 animate-spin" /> : <Send className="size-4" />}
-                      </button>
                       <button type="button" onClick={() => handleToggleFavorite(item)} title="Toggle favorite"
                         aria-pressed={item.favorite} className="gallery-action shrink-0">
-                        <Heart className={item.favorite ? 'size-4 fill-rose-500 text-rose-500' : 'size-4'} />
+                        <Heart className={item.favorite ? 'size-5 fill-action text-action' : 'size-5'} />
                       </button>
                       <button type="button" aria-label={'More actions for ' + item.title} aria-expanded={moreId === item.id}
                         onClick={() => setMoreId(moreId === item.id ? undefined : item.id)}
                         className="gallery-action gallery-more aria-expanded:bg-tint aria-expanded:text-action">
                         <Ellipsis className="size-5" />
                       </button>
-                      <div className="image-actions absolute right-1 bottom-full mb-2 rounded-lg bg-surface/95 shadow-sm transition-opacity"
+                      <div className="image-actions absolute right-1 bottom-full mb-2 rounded-full bg-surface/95 shadow-sm transition-opacity"
                         onClick={() => setMoreId(undefined)}>
+                        <button type="button" aria-label={sendingId === item.id ? 'Sending…' : activeDevice ? 'Send to ' + activeDevice.friendly_name : 'Send'}
+                          title={activeDevice ? 'Send to ' + activeDevice.friendly_name : 'Send'}
+                          disabled={sendingId !== null || !activeDevice} onClick={() => handleQuickSend(item)}
+                          className="gallery-action disabled:opacity-50">
+                          {sendingId === item.id ? <RefreshCw className="size-4 animate-spin" /> : <Send className="size-4" />}
+                        </button>
                         <button type="button" onClick={() => onOpenCrop(item)} title="Crop & Edit" className="gallery-action">
                           <Crop className="size-4" />
                         </button>
@@ -343,20 +332,20 @@ export function LibraryPage({
                       </div>
                     </div>
                     {item.tags.length > 0 && (
-                      <div className="truncate text-xs text-stone-500" title={item.tags.join(', ')}>
+                      <div className="truncate text-sm text-stone-500" title={item.tags.join(', ')}>
                         {item.tags.slice(0, 4).map((tag, index) => <span key={tag}>{index > 0 && ' · '}<span>{tag}</span></span>)}
                       </div>
                     )}
                   </article>
                 ))}
               </div>
-              {pager.last > 1 && <div className="mt-5">
+              {pager.last > 1 && <div className="mt-8">
                 <ContentPager pager={pager} onNavigate={() => gridStart.current?.scrollIntoView()} />
               </div>}
             </>
           )}
         </section>
-      </div>
-    </div>
+      </main>
+    </>
   )
 }

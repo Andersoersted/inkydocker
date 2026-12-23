@@ -360,7 +360,7 @@ export function CropStudioModal({
                   <button
                     type="button"
                     onClick={() => { setPreviewing(false); setFitMode('cover') }}
-                    className={`rounded-xl border px-3 py-2 text-xs font-medium ${
+                    className={`rounded-full border px-3 py-2 text-xs font-medium ${
                       fitMode === 'cover'
                         ? 'border-action bg-action text-on-action'
                         : 'border-stone-200 text-stone-700 hover:bg-stone-50'
@@ -371,7 +371,7 @@ export function CropStudioModal({
                   <button
                     type="button"
                     onClick={() => { setPreviewing(false); setFitMode('contain') }}
-                    className={`rounded-xl border px-3 py-2 text-xs font-medium ${
+                    className={`rounded-full border px-3 py-2 text-xs font-medium ${
                       fitMode === 'contain'
                         ? 'border-action bg-action text-on-action'
                         : 'border-stone-200 text-stone-700 hover:bg-stone-50'
@@ -463,7 +463,7 @@ export function CropStudioModal({
                     type="button"
                     disabled={busy !== null}
                     onClick={handleAutoTag}
-                    className="flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800 disabled:opacity-50"
+                    className="flex items-center gap-1 text-xs font-medium text-action hover:text-action-hover disabled:opacity-50"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
                     {busy === 'tagging' ? 'Tagging…' : 'Auto-Tag with AI'}
@@ -483,7 +483,7 @@ export function CropStudioModal({
                   type="button"
                   disabled={busy !== null}
                   onClick={handleRefresh}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-stone-300 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                  className="flex w-full items-center justify-center gap-2 rounded-full border border-stone-300 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${busy === 'refreshing' ? 'animate-spin' : ''}`} />
                   Refresh {item.kind === 'webpage' ? 'Webpage Snapshot' : 'Smart Widget'}
@@ -496,7 +496,7 @@ export function CropStudioModal({
                 type="button"
                 disabled={!deviceId || !canSave}
                 onClick={handleSend}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-action px-4 py-2.5 text-sm font-medium text-on-action transition hover:bg-action-hover disabled:opacity-50"
+                className="flex w-full items-center justify-center gap-2 rounded-full bg-action px-4 py-2.5 text-sm font-medium text-on-action transition hover:bg-action-hover disabled:opacity-50"
               >
                 <Send className="h-4 w-4" />
                 {busy === 'sending' ? 'Sending to Display…' : 'Save & Send to ' + (activeDevice?.friendly_name ?? 'display')}
@@ -506,7 +506,7 @@ export function CropStudioModal({
                   type="button"
                   disabled={!canSave}
                   onClick={handleSave}
-                  className="rounded-xl border border-stone-300 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                  className="rounded-full border border-stone-300 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
                 >
                   {busy === 'saving' ? 'Saving…' : 'Save Only'}
                 </button>
@@ -514,7 +514,7 @@ export function CropStudioModal({
                   type="button"
                   disabled={!deviceId || !canSave}
                   onClick={handleSchedule}
-                  className="flex items-center justify-center gap-1.5 rounded-xl border border-stone-300 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                  className="flex items-center justify-center gap-1.5 rounded-full border border-stone-300 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
                 >
                   <Calendar className="h-3.5 w-3.5" /> Schedule
                 </button>

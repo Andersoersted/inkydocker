@@ -124,7 +124,7 @@ export function ScheduleModal({
                   if (kind !== key) { setContentId(undefined); setSearch('') }
                   setKind(key); setError(''); setRecurrence('daily')
                 }}
-                className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border px-1 py-3 transition ${kind === key
+                className={`flex flex-col items-center justify-center gap-1.5 rounded-full border px-1 py-3 transition ${kind === key
                   ? 'border-action bg-action text-on-action' : 'border-stone-200 text-stone-700 hover:bg-stone-50'}`}>
                 <Icon className="h-4 w-4" />
                 {label}
@@ -215,7 +215,7 @@ export function ScheduleModal({
           <div className="flex flex-wrap justify-end gap-2 text-sm">
             <button type="button" disabled={busy} onClick={onClose} className="rounded-xl px-4 py-2 hover:bg-stone-50">Cancel</button>
             <button type="submit" disabled={busy || !canSubmit}
-              className="rounded-xl bg-action px-5 py-2.5 text-on-action hover:bg-action-hover disabled:opacity-50">
+              className="rounded-full bg-action px-5 py-2.5 text-on-action hover:bg-action-hover disabled:opacity-50">
               {busy ? 'Saving…' : 'Create Schedule'}
             </button>
           </div>

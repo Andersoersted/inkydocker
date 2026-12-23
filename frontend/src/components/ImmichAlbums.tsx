@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { localTimestamp } from '../api/time'
 import { useFeedback } from './Feedback'
 import { useQuery } from '@tanstack/react-query'
-import { CalendarPlus, Images, LayoutGrid, RefreshCw } from 'lucide-react'
+import { ChevronLeft, Images, RefreshCw, Repeat } from 'lucide-react'
 import { api, type LocalAlbum } from '../api/client'
 
 export function useImmichAlbums(enabled = true) {
@@ -20,34 +20,53 @@ export function albumLabel(album: LocalAlbum, albums: LocalAlbum[]) {
     : album.name
 }
 
-export function ImmichAlbums({ albums, selected, onSelect, onRotate, onRefresh }: {
-  albums: LocalAlbum[]
-  selected?: LocalAlbum
-  onSelect: (id: string) => void
-  onRotate: (album: LocalAlbum) => void
-  onRefresh: () => void
-}) {
-  const [syncing, setSyncing] = useState<number>()
-  const feedback = useFeedback()
-  const strip = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    function revealSelection() {
-      const row = strip.current
-      const active = row?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
-      if (row && active) {
-        const left = active.offsetLeft
-        if (left < row.scrollLeft || left + active.offsetWidth > row.scrollLeft + row.clientWidth) {
-          row.scrollLeft = left - (row.clientWidth - active.offsetWidth) / 2
-        }
-      }
-    }
-    revealSelection()
-    window.addEventListener('resize', revealSelection)
-    return () => window.removeEventListener('resize', revealSelection)
-  }, [selected?.id, selected?.name])
+export const photoCount = (n: number) => `${n} ${n === 1 ? 'photo' : 'photos'}`
 
-  async function sync(album: LocalAlbum) {
-    setSyncing(album.id)
+const shelfSize = 6
+
+/** Every subscribed album as a stack of prints. Opening one shows its photos. */
+export function AlbumShelf({ albums, search, onOpen }: {
+  albums: LocalAlbum[]; search: string; onOpen: (album: LocalAlbum) => void
+}) {
+  const [all, setAll] = useState(false)
+  const matching = albums.filter(a => a.name.toLowerCase().includes(search.trim().toLowerCase()))
+  if (!matching.length) return null
+  return (
+    <section aria-label="Immich albums" className="mb-7">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-xl font-bold">Albums from Immich</h2>
+        {matching.length > shelfSize && <button type="button" className="min-h-11 text-sm font-semibold text-action hover:underline"
+          onClick={() => setAll(!all)}>{all ? 'Show fewer' : `All ${matching.length} albums`}</button>}
+      </div>
+      <div className="album-shelf">
+        {(all ? matching : matching.slice(0, shelfSize)).map(album => (
+          <button type="button" key={album.id} aria-label={'Open ' + albumLabel(album, albums)} onClick={() => onOpen(album)}
+            className="group flex min-w-0 items-center gap-6 text-left">
+            {album.cover_url
+              ? <img alt="" src={album.cover_url} loading="lazy" className="print-stack aspect-5/3 w-24 shrink-0 object-cover sm:w-34" />
+              : <span className="print-stack grid aspect-5/3 w-24 shrink-0 place-items-center bg-stone-100 text-stone-500 sm:w-34"><Images className="size-6" /></span>}
+            <span className="min-w-0">
+              <span className="line-clamp-2 text-lg leading-tight font-bold wrap-anywhere group-hover:text-action">{albumLabel(album, albums)}</span>
+              <span className="block text-sm text-stone-500">
+                {photoCount(album.asset_count)}
+                {['error', 'warning'].includes(album.last_sync_status ?? '') && <span className="text-amber-700"> · Check sync</span>}
+              </span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+export function AlbumHeader({ album, albums, onBack, onRotate, onSynced }: {
+  album: LocalAlbum; albums: LocalAlbum[]; onBack: () => void; onRotate: () => void; onSynced: () => void
+}) {
+  const [syncing, setSyncing] = useState(false)
+  const feedback = useFeedback()
+
+  async function sync() {
+    setSyncing(true)
     feedback.clear()
     try {
       const result = await api.syncImmichSubscription(album.id)
@@ -56,76 +75,31 @@ export function ImmichAlbums({ albums, selected, onSelect, onRotate, onRefresh }
     } catch (error) {
       feedback.failure(error)
     } finally {
-      setSyncing(undefined)
-      onRefresh()
+      setSyncing(false)
+      onSynced()
     }
   }
 
   return (
-    <section aria-label="Immich albums" className="mb-5">
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-stone-800">Immich albums</h2>
-        <select aria-label="Filter by Immich album" value={selected?.immich_album_id ?? ''}
-          onChange={event => { feedback.clear(); onSelect(event.target.value) }}
-          className="max-w-[52%] rounded-lg border border-stone-200 bg-surface px-2 py-1 text-xs text-stone-700">
-          <option value="">All albums</option>
-          {albums.map(album => (
-            <option key={album.id} value={album.immich_album_id}>{albumLabel(album, albums)}</option>
-          ))}
-        </select>
-      </div>
-      <div ref={strip} className="relative flex gap-2 overflow-x-auto pb-2">
-        <button type="button" aria-pressed={!selected} onClick={() => { feedback.clear(); onSelect('') }}
-          className="flex shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-stone-200 bg-surface px-4 text-xs font-medium text-stone-600 aria-pressed:border-action aria-pressed:bg-action aria-pressed:text-on-action">
-          <LayoutGrid className="h-4 w-4" /> All items
-        </button>
-        {albums.map(album => {
-          const cover = album.cover_url
-          const issue = ['error', 'warning'].includes(album.last_sync_status ?? '')
-          return (
-            <button type="button" key={album.id} aria-pressed={album.id === selected?.id} title={albumLabel(album, albums)}
-              onClick={() => { feedback.clear(); onSelect(album.immich_album_id) }}
-              className="flex w-60 shrink-0 items-center gap-3 rounded-xl border border-stone-200 bg-surface p-2 text-left transition hover:border-stone-400 aria-pressed:border-action aria-pressed:bg-tint">
-              {cover
-                ? <img alt="" src={cover} loading="lazy" className="h-12 w-14 shrink-0 rounded-lg object-cover" />
-                : <span className="grid h-12 w-14 shrink-0 place-items-center rounded-lg bg-stone-100 text-stone-400"><Images className="h-5 w-5" /></span>}
-              <span className="min-w-0">
-                <span className="flex gap-1 text-sm font-medium text-stone-900">
-                  <span className="truncate">{album.name}</span>
-                  {albumLabel(album, albums) !== album.name && <span className="shrink-0">· #{album.id}</span>}
-                </span>
-                <span className="block text-xs text-stone-500">
-                  {album.asset_count} {album.asset_count === 1 ? 'photo' : 'photos'}
-                  {issue && <span className="text-amber-700"> · Check sync</span>}
-                </span>
-              </span>
-            </button>
-          )
-        })}
-      </div>
-      {selected && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-surface p-3">
-          <div className="min-w-0 flex-1 basis-44">
-            <h3 className="break-words text-base font-semibold text-stone-900">{albumLabel(selected, albums)}</h3>
-            <p className="text-xs text-stone-500">{selected.last_synced_at
-              ? `Last sync ${localTimestamp(selected.last_synced_at)}`
-              : 'Waiting for first sync'}</p>
-            {selected.last_sync_status !== 'success' && selected.last_sync_message &&
-              <p className="mt-1 break-words text-xs text-amber-800">{selected.last_sync_message}</p>}
-          </div>
-          <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
-            <button type="button" disabled={!!syncing} onClick={() => sync(selected)}
-              className="flex items-center gap-1.5 rounded-lg border border-stone-200 px-3 py-2 hover:bg-stone-50 disabled:opacity-50">
-              <RefreshCw className={`h-3.5 w-3.5 ${syncing === selected.id ? 'animate-spin' : ''}`} /> Sync now
-            </button>
-            <button type="button" onClick={() => onRotate(selected)}
-              className="flex items-center gap-1.5 rounded-lg bg-action px-3 py-2 text-on-action hover:bg-action-hover">
-              <CalendarPlus className="h-3.5 w-3.5" /> Rotate album
-            </button>
-          </div>
+    <div className="mb-4">
+      <button type="button" aria-label="Back to Library" onClick={onBack}
+        className="-ml-1.5 inline-flex min-h-11 items-center gap-1 text-base font-semibold text-action hover:underline">
+        <ChevronLeft className="size-5" /> Library</button>
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0">
+          <h1 className="text-3xl leading-tight font-bold wrap-anywhere sm:text-4xl">{albumLabel(album, albums)}</h1>
+          <p className="text-stone-500">{photoCount(album.asset_count)} from Immich · {album.last_synced_at
+            ? `Last sync ${localTimestamp(album.last_synced_at)}` : 'Waiting for first sync'}</p>
+          {album.last_sync_status !== 'success' && album.last_sync_message &&
+            <p className="mt-1 text-sm break-words text-amber-800">{album.last_sync_message}</p>}
         </div>
-      )}
-      {feedback.message}
-    </section>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={syncing} onClick={sync} className="wall-button">
+            <RefreshCw className={'size-4.5 ' + (syncing ? 'animate-spin' : '')} /> Sync now</button>
+          <button type="button" onClick={onRotate} className="wall-button"><Repeat className="size-4.5" /> Rotate whole album</button>
+        </div>
+      </div>
+      {feedback.message && <div className="mt-3">{feedback.message}</div>}
+    </div>
   )
 }

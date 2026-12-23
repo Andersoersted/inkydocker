@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { CalendarDays, Images, Monitor, Settings2 } from 'lucide-react'
 import { api, type ContentItem, type LocalAlbum } from './api/client'
 import { useDashboardEvents } from './api/events'
 import { AddContentModal } from './components/AddContentModal'
@@ -14,14 +13,14 @@ import { SchedulePage } from './pages/SchedulePage'
 import { SettingsPage } from './pages/SettingsPage'
 
 type Page = 'library' | 'schedule' | 'displays' | 'settings'
-export type ScheduleTarget = { item?: ContentItem; album?: LocalAlbum; start?: string }
+export type ScheduleTarget = { item?: ContentItem; album?: LocalAlbum; photos?: ContentItem[]; start?: string }
 
 export default function App() {
   const queryClient = useQueryClient()
   const live = useDashboardEvents()
   const scheduleFeedback = useFeedback()
   const [page, setPage] = useState<Page>(window.location.hash === '#schedule' ? 'schedule' : 'library')
-  const [startInRoom, setStartInRoom] = useState(false)
+  const [startAtTop, setStartAtTop] = useState(false)
   const libraryPosition = useRef({ search: '', kind: 'all', favorite: false, album: '', page: 1, scroll: 0 })
   const [selectedDeviceId, setSelectedDeviceId] = useState<number | null>(null)
 
@@ -72,7 +71,7 @@ export default function App() {
   function navigate(next: Page, deviceId?: number, target?: ScheduleTarget) {
     scheduleFeedback.clear()
     if (deviceId) setSelectedDeviceId(deviceId)
-    setStartInRoom(next === 'library' && !!deviceId)
+    setStartAtTop(next === 'library' && !!deviceId)
     setPlanTarget(target)
     setPage(next)
     window.scrollTo(0, 0)
@@ -82,91 +81,82 @@ export default function App() {
     for (const topic of topics) void queryClient.invalidateQueries({ queryKey: [topic] })
   }
 
-  return (
-    <div className="min-h-screen bg-stone-50">
-      {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-stone-200 bg-surface">
-        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-2 py-2 sm:flex-row sm:px-6 sm:py-3.5">
-          <BrandLogo onClick={() => navigate('library')} />
+  const notices = <>
+    {devicesQuery.isPending && <p role="status" className="mb-4 text-stone-600">Loading displays…</p>}
+    {devicesQuery.isError && <div className="mb-4"><Notice error retry={() => devicesQuery.refetch()}>Could not load displays.</Notice></div>}
+    {missing && <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 text-amber-800">
+      The selected display is no longer available.
+      {!!devices.length && <select aria-label="Choose another display" className="control" value=""
+        onChange={event => setSelectedDeviceId(Number(event.target.value))}>
+        <option disabled value="">Choose another display</option>
+        {devices.map(d => <option value={d.id} key={d.id}>{d.friendly_name}</option>)}
+      </select>}
+    </div>}
+  </>
 
-          <nav aria-label="Hub" className="flex w-full items-center gap-1 sm:w-auto">
-            {(
-              [
-                ['library', 'Library', Images],
-                ['schedule', 'Schedule', CalendarDays],
-                ['displays', 'Displays', Monitor],
-                ['settings', 'Settings', Settings2],
-              ] as const
-            ).map(([key, label, Icon]) => (
-              <button
-                key={key}
-                aria-label={label}
-                type="button"
-                aria-current={page === key ? 'page' : undefined}
-                onClick={() => navigate(key)}
-                className="flex min-h-11 flex-1 flex-col items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-semibold text-stone-600 transition hover:text-action aria-[current]:bg-tint aria-[current]:text-action sm:min-h-10 sm:flex-row sm:gap-2 sm:px-3.5 sm:text-sm"
-              >
-                <Icon className="h-4 w-4" />
-                {label}
-              </button>
+  return (
+    <div className="relative min-h-screen bg-stone-50">
+      <header className="hub-header">
+        <BrandLogo onClick={() => navigate('library')} />
+        <nav aria-label="Hub">
+          {([['library', 'Library'], ['schedule', 'Schedule'], ['displays', 'Displays'], ['settings', 'Settings']] as const)
+            .map(([key, label]) => (
+              <button key={key} type="button" aria-current={page === key ? 'page' : undefined}
+                onClick={() => navigate(key)}>{label}</button>
             ))}
-          </nav>
-        </div>
+        </nav>
       </header>
 
-      {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-3 py-4 sm:px-6 sm:py-7">
-        {page !== 'settings' && devicesQuery.isPending &&
-          <p role="status" className="mb-4 text-sm text-stone-600">Loading displays…</p>}
-        {devicesQuery.isError && <Notice error retry={() => devicesQuery.refetch()}>Could not load displays.</Notice>}
-        {missing && <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 text-sm text-amber-800">
-          The selected display is no longer available.
-          {!!devices.length && <select aria-label="Choose another display" className="control" value=""
-            onChange={event => setSelectedDeviceId(Number(event.target.value))}>
-            <option disabled value="">Choose another display</option>
-            {devices.map(d => <option value={d.id} key={d.id}>{d.friendly_name}</option>)}
-          </select>}
-        </div>}
-        {page === 'library' && (
-          <LibraryPage
-            displaysLoaded={!!devicesQuery.data}
-            position={libraryPosition}
-            startInRoom={startInRoom}
-            devices={devices}
-            selectedDeviceId={activeDeviceId}
-            onSelectDevice={setSelectedDeviceId}
-            onOpenAdd={() => setShowAddModal(true)}
-            onOpenCrop={(item) => setCropItem(item)}
-            onRotateAlbum={album => navigate('schedule', activeDeviceId ?? undefined, { album })}
-            onGoToDisplays={() => navigate('displays')}
-            onGoToSchedule={id => navigate('schedule', id)}
-            onRefreshAll={() => invalidate('immich-subscriptions', 'content', 'ai-status')}
-          />
-        )}
-        {page === 'schedule' && scheduleFeedback.toast}
-        {page === 'schedule' && devicesQuery.data && (
-          <SchedulePage
-            devices={devices}
-            displayId={activeDeviceId ?? undefined}
-            onSelectDisplay={setSelectedDeviceId}
-            initialTarget={planTarget}
-            onTargetHandled={() => setPlanTarget(undefined)}
-            onOpenAdd={() => setShowAddModal(true)}
-            schedules={schedulesQuery.data?.schedules ?? []}
-            loading={schedulesQuery.isPending}
-            zone={schedulesQuery.data?.timezone}
-            retry={schedulesQuery.isError ? () => schedulesQuery.refetch() : undefined}
-            onOpenNew={setScheduleTarget}
-            onChanged={() => invalidate('schedules', 'devices')}
-          />
-        )}
-        {page === 'displays' && devicesQuery.data && (
-          <DisplaysPage devices={devices} onSelectDisplay={setSelectedDeviceId} onChanged={() => invalidate('devices')}
-            onChooseContent={id => navigate('library', id)}
-            onViewSchedule={id => navigate('schedule', id)} />
-        )}
-        {page === 'settings' && <SettingsPage aiStatus={aiStatus} />}
-      </main>
+      {page === 'library' && (
+        <LibraryPage
+          notices={notices}
+          displaysLoaded={devicesQuery.isSuccess}
+          position={libraryPosition}
+          startAtTop={startAtTop}
+          devices={devices}
+          selectedDeviceId={activeDeviceId}
+          onSelectDevice={setSelectedDeviceId}
+          onOpenAdd={() => setShowAddModal(true)}
+          onOpenCrop={(item) => setCropItem(item)}
+          onRotateAlbum={album => navigate('schedule', activeDeviceId ?? undefined, { album })}
+          onSchedulePhotos={photos => navigate('schedule', activeDeviceId ?? undefined,
+            photos.length === 1 ? { item: photos[0] } : { photos })}
+          onGoToDisplays={() => navigate('displays')}
+          onGoToSchedule={(id, item) => navigate('schedule', id, item && { item })}
+          onRefreshAll={() => invalidate('immich-subscriptions', 'content', 'ai-status')}
+        />
+      )}
+      {page === 'schedule' && scheduleFeedback.toast}
+      {page === 'schedule' && (
+        <SchedulePage
+          notices={notices}
+          devices={devices}
+          displaysLoaded={devicesQuery.isSuccess}
+          displayId={activeDeviceId ?? undefined}
+          onSelectDisplay={setSelectedDeviceId}
+          initialTarget={planTarget}
+          onTargetHandled={() => setPlanTarget(undefined)}
+          onOpenAdd={() => setShowAddModal(true)}
+          schedules={schedulesQuery.data?.schedules ?? []}
+          loading={schedulesQuery.isPending}
+          zone={schedulesQuery.data?.timezone}
+          retry={schedulesQuery.isError ? () => schedulesQuery.refetch() : undefined}
+          onOpenNew={setScheduleTarget}
+          onChanged={() => invalidate('schedules', 'devices')}
+        />
+      )}
+      {(page === 'displays' || page === 'settings') && <>
+        <div className="band" />
+        <main className="page">
+          {page === 'displays' && notices}
+          {page === 'displays' && devicesQuery.data && (
+            <DisplaysPage devices={devices} onSelectDisplay={setSelectedDeviceId} onChanged={() => invalidate('devices')}
+              onChooseContent={id => navigate('library', id)}
+              onViewSchedule={id => navigate('schedule', id)} />
+          )}
+          {page === 'settings' && <SettingsPage aiStatus={aiStatus} />}
+        </main>
+      </>}
 
       {/* Modals */}
       {showAddModal && (

@@ -66,6 +66,25 @@ def test_one_day_replaces_weekly_and_restores_without_duplicate_sends(planner, c
     assert tick("2027-01-07T09:00") == 1
 
 
+def test_single_photo_from_an_album_shows_only_that_photo(planner, app, client):
+    url, tick, sent = planner
+    slots = [dict(start="10:00", content_id=2), dict(start="14:00", photo_ids=[3, 1], minutes=60, order="numeric"), STILL]
+    assert client.put(url, json=dict(date="2027-01-04", slots=slots)).status_code == 200
+    view = client.get(url + "?date=2027-01-04").get_json()
+    plan = view["plans"][str(view["days"]["2027-01-04"])]
+    assert [s["from_album"] for s in plan["slots"]] == ["Trips", None, None]
+    # The read-only album name may be posted back with the rest of the day.
+    assert client.put(url, json=dict(date="2027-01-04", previous=plan["id"], slots=plan["slots"])).status_code == 200
+    for at in ("10:00", "14:00", "15:00", "18:00"):
+        assert tick("2027-01-04T" + at) == 1
+    assert sent == ["Photo 2", "Photo 1", "Photo 10", "Photo 4"]
+    with app.app_context():
+        db.session.scalar(db.select(ImmichAlbum)).enabled = False
+        db.session.commit()
+    view = client.get(url + "?date=2027-01-04").get_json()
+    assert all(s["from_album"] is None for p in view["plans"].values() for s in p["slots"])
+
+
 def test_shuffle_and_overnight_single_date_boundary(planner, client):
     url, tick, sent = planner
     slot = dict(ALBUM, order="shuffle", start="19:00")

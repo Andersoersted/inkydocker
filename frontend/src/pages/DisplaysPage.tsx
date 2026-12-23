@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { api, type Device, type DiscoveredNode } from '../api/client'
 import { PiWizard } from '../components/PiWizard'
-import { Connection } from '../components/DisplayBar'
+import { Connection, wallColor } from '../components/DisplayWall'
 import { useConfirmation } from '../components/Dialog'
 import { useFeedback } from '../components/Feedback'
 import { COLORS, NodeControlPanel } from '../components/NodeControlPanel'
@@ -73,16 +73,18 @@ export function DisplaysPage({ devices, onSelectDisplay, onChanged, onChooseCont
   const activeDevice = activeNodeId !== null ? devices.find((d) => d.id === activeNodeId) : null
   if (activeDevice) {
     return (
-      <NodeControlPanel
-        device={activeDevice}
-        onChooseContent={onChooseContent}
-        onViewSchedule={onViewSchedule}
-        onBack={() => {
-          setActiveNodeId(null)
-          requestAnimationFrame(() => window.scrollTo(0, scroll.current))
-        }}
-        onChanged={onChanged}
-      />
+      <div style={wallColor(devices, activeDevice.id)}>
+        <NodeControlPanel
+          device={activeDevice}
+          onChooseContent={onChooseContent}
+          onViewSchedule={onViewSchedule}
+          onBack={() => {
+            setActiveNodeId(null)
+            requestAnimationFrame(() => window.scrollTo(0, scroll.current))
+          }}
+          onChanged={onChanged}
+        />
+      </div>
     )
   }
 
@@ -206,161 +208,46 @@ export function DisplaysPage({ devices, onSelectDisplay, onChanged, onChooseCont
     <div className="space-y-6">
       {dialog}
       {feedback.message}
-      <section className="rounded-2xl border border-stone-200 bg-surface p-5 sm:p-6">
+      <section>
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-semibold sm:text-3xl">Your displays</h1>
+            <h1 className="text-4xl leading-tight font-bold">Your displays</h1>
             <p className="mt-1 text-sm text-stone-500">Set up a Pi over Wi-Fi and manage it here.</p>
           </div>
           {!wizard && <button type="button" onClick={() => setWizard(true)}
-            className="inline-flex items-center gap-2 rounded-xl bg-action px-4 py-2.5 text-sm font-medium text-on-action hover:bg-action-hover">
+            className="inline-flex items-center gap-2 rounded-full bg-action px-4 py-2.5 text-sm font-medium text-on-action hover:bg-action-hover">
             <Plus className="h-4 w-4" /> Add Display
           </button>}
         </div>
-        {wizard && <PiWizard onClose={() => setWizard(false)} onDone={(id) => {
+        {wizard && <div className="mt-5 rounded-[1.25rem] bg-surface p-5 sm:p-6"><PiWizard onClose={() => setWizard(false)} onDone={(id) => {
           onChanged()
           manage(id)
           setWizard(false)
-        }} />}
+        }} /></div>}
       </section>
-
-      <details className="rounded-2xl border border-stone-200 bg-surface p-4">
-        <summary className="cursor-pointer text-sm font-medium text-stone-600">Find an already installed display</summary>
-        <div className="mt-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleScan(false)}
-              disabled={scanning}
-              className="flex items-center gap-1.5 rounded-xl bg-action px-3.5 py-2 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
-            >
-              <Radar className={`h-3.5 w-3.5 ${scanning ? 'animate-spin' : ''}`} />
-              {scanning ? 'Scanning…' : 'Scan Network'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowSubnetScan((v) => !v)}
-              className="flex items-center gap-1 rounded-xl border border-stone-200 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-100"
-            >
-              Subnet Scan
-              {showSubnetScan ? (
-                <ChevronDown className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5" />
-              )}
-            </button>
-
-          </div>
-        </div>
-
-        {/* Optional Subnet Scanner (great for Docker bridge mode) */}
-        {showSubnetScan && (
-          <div className="mt-4 flex flex-wrap items-end gap-2 rounded-xl border border-stone-200 bg-stone-50 p-3.5">
-            <div className="min-w-[180px] flex-1">
-              <label className="mb-1 block text-[11px] font-medium text-stone-600">
-                LAN Subnet (CIDR, up to /24)
-              </label>
-              <input
-                type="text"
-                value={subnet}
-                onChange={(e) => setSubnet(e.target.value)}
-                placeholder="192.168.1.0/24"
-                className="w-full rounded-lg border border-stone-300 bg-surface px-2.5 py-1.5 text-xs focus:border-action focus:outline-none"
-              />
-            </div>
-            <div className="w-24">
-              <label className="mb-1 block text-[11px] font-medium text-stone-600">Port</label>
-              <input
-                type="text"
-                value={scanPort}
-                onChange={(e) => setScanPort(e.target.value)}
-                placeholder="5000"
-                className="w-full rounded-lg border border-stone-300 bg-surface px-2.5 py-1.5 text-xs focus:border-action focus:outline-none"
-              />
-            </div>
-            <button
-              type="button"
-              disabled={scanning}
-              onClick={() => handleScan(true)}
-              className="rounded-lg bg-action px-3.5 py-1.5 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
-            >
-              {scanning ? 'Probing…' : 'Probe Subnet'}
-            </button>
-          </div>
-        )}
-
-        {scanError && (
-          <div className="mt-3 rounded-xl bg-red-50 px-3.5 py-2 text-xs text-red-700">
-            {scanError}
-          </div>
-        )}
-
-        {/* Discovered Pending Nodes */}
-        {pendingNodes.length > 0 && (
-          <div className="mt-4 space-y-2">
-            <p className="text-xs font-medium text-stone-600">
-              Ready to Connect ({pendingNodes.length})
-            </p>
-            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-              {pendingNodes.map((node) => (
-                <div
-                  key={node.key}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/50 px-3.5 py-3"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-sm font-semibold text-stone-900">
-                        {node.friendly_name}
-                      </span>
-                      <span className="rounded-full bg-surface px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-emerald-700 border border-emerald-200">
-                        {node.source}
-                      </span>
-                    </div>
-                    <p className="truncate text-xs text-stone-500">
-                      {node.address} · {node.display_name} · {node.resolution}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={adoptingKey === node.key}
-                    onClick={() => handleAdopt(node)}
-                    className="shrink-0 rounded-xl bg-action px-3 py-1.5 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
-                  >
-                    {adoptingKey === node.key ? 'Connecting…' : 'Connect'}
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </details>
 
       {/* Connected displays */}
       <div className="space-y-5">
         {/* Connected Displays List */}
         <div className="space-y-3">
-          <h2 className="text-base font-semibold text-stone-900">
-            Displays ({devices.length})
-          </h2>
           {devices.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-stone-300 bg-surface py-16 text-center text-sm text-stone-500">
               No displays yet. Choose Add Display to connect your first Pi.
             </div>
           ) : (
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid gap-6 md:grid-cols-2">
               {devices.map((d) => (
                 <div
                   key={d.id}
                   onClick={() => manage(d.id)}
-                  className="group flex min-w-0 cursor-pointer flex-col gap-4 rounded-2xl border border-stone-200 bg-surface p-4 transition hover:border-action/60"
+                  style={wallColor(devices, d.id)}
+                  className="group flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-[1.25rem] bg-surface"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-1/4 max-w-28 shrink-0"><DisplayFrame device={d} compact /></div>
+                  <div className="card-wall"><DisplayFrame device={d} /></div>
+                  <div className="p-4 pb-3 sm:px-5">
                     <div className="min-w-0 [overflow-wrap:anywhere]">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="size-2 rounded-full" style={{ backgroundColor: d.color }} />
-                        <h3 className="text-base font-semibold group-hover:text-action">
+                        <h3 className="text-2xl leading-tight font-bold group-hover:text-action">
                           {d.friendly_name}
                         </h3>
                         <Connection device={d} />
@@ -378,21 +265,21 @@ export function DisplaysPage({ devices, onSelectDisplay, onChanged, onChooseCont
                   </div>
 
                   <div
-                    className="mt-auto flex flex-wrap items-center gap-2 border-t border-stone-200 pt-3"
+                    className="mt-auto flex flex-wrap items-center gap-2 px-4 pb-4 sm:px-5"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <button type="button" onClick={() => onChooseContent(d.id)}
-                      className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-action px-3 text-sm font-medium text-on-action hover:bg-action-hover">
+                      className="control primary">
                       <Images className="size-4" /> Choose content
                     </button>
                     <button type="button" onClick={() => onViewSchedule(d.id)}
-                      className="mr-auto inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-tint px-3 text-sm font-medium text-action">
+                      className="control">
                       <CalendarDays className="size-4" /> Schedule
                     </button>
                     <button
                       type="button"
                       onClick={() => manage(d.id)}
-                      className="flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-stone-700 hover:bg-stone-100"
+                      className="control mr-auto"
                     >
                       <Sliders className="h-3.5 w-3.5" />
                       Manage
@@ -420,8 +307,121 @@ export function DisplaysPage({ devices, onSelectDisplay, onChanged, onChooseCont
           )}
         </div>
 
+        {/* Installed displays on the network */}
+        <details className="rounded-[1.25rem] bg-surface p-4">
+          <summary className="cursor-pointer text-sm font-medium text-stone-600">Find an already installed display</summary>
+          <div className="mt-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleScan(false)}
+                disabled={scanning}
+                className="flex items-center gap-1.5 rounded-full bg-action px-3.5 py-2 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
+              >
+                <Radar className={`h-3.5 w-3.5 ${scanning ? 'animate-spin' : ''}`} />
+                {scanning ? 'Scanning…' : 'Scan Network'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowSubnetScan((v) => !v)}
+                className="flex items-center gap-1 rounded-xl border border-stone-200 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-100"
+              >
+                Subnet Scan
+                {showSubnetScan ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+              </button>
+
+            </div>
+          </div>
+
+          {/* Optional Subnet Scanner (great for Docker bridge mode) */}
+          {showSubnetScan && (
+            <div className="mt-4 flex flex-wrap items-end gap-2 rounded-xl border border-stone-200 bg-stone-50 p-3.5">
+              <div className="min-w-[180px] flex-1">
+                <label className="mb-1 block text-[11px] font-medium text-stone-600">
+                  LAN Subnet (CIDR, up to /24)
+                </label>
+                <input
+                  type="text"
+                  value={subnet}
+                  onChange={(e) => setSubnet(e.target.value)}
+                  placeholder="192.168.1.0/24"
+                  className="w-full rounded-lg border border-stone-300 bg-surface px-2.5 py-1.5 text-xs focus:border-action focus:outline-none"
+                />
+              </div>
+              <div className="w-24">
+                <label className="mb-1 block text-[11px] font-medium text-stone-600">Port</label>
+                <input
+                  type="text"
+                  value={scanPort}
+                  onChange={(e) => setScanPort(e.target.value)}
+                  placeholder="5000"
+                  className="w-full rounded-lg border border-stone-300 bg-surface px-2.5 py-1.5 text-xs focus:border-action focus:outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={scanning}
+                onClick={() => handleScan(true)}
+                className="rounded-full bg-action px-3.5 py-1.5 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
+              >
+                {scanning ? 'Probing…' : 'Probe Subnet'}
+              </button>
+            </div>
+          )}
+
+          {scanError && (
+            <div className="mt-3 rounded-xl bg-red-50 px-3.5 py-2 text-xs text-red-700">
+              {scanError}
+            </div>
+          )}
+
+          {/* Discovered Pending Nodes */}
+          {pendingNodes.length > 0 && (
+            <div className="mt-4 space-y-2">
+              <p className="text-xs font-medium text-stone-600">
+                Ready to Connect ({pendingNodes.length})
+              </p>
+              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                {pendingNodes.map((node) => (
+                  <div
+                    key={node.key}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/50 px-3.5 py-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-sm font-semibold text-stone-900">
+                          {node.friendly_name}
+                        </span>
+                        <span className="rounded-full bg-surface px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-emerald-700 border border-emerald-200">
+                          {node.source}
+                        </span>
+                      </div>
+                      <p className="truncate text-xs text-stone-500">
+                        {node.address} · {node.display_name} · {node.resolution}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={adoptingKey === node.key}
+                      onClick={() => handleAdopt(node)}
+                      className="shrink-0 rounded-full bg-action px-3 py-1.5 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
+                    >
+                      {adoptingKey === node.key ? 'Connecting…' : 'Connect'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </details>
+
         {/* Manual Add Display Form */}
-        <details className="rounded-2xl border border-stone-200 bg-surface p-4">
+        <details className="rounded-[1.25rem] bg-surface p-4">
           <summary className="cursor-pointer text-sm font-medium text-stone-600">Advanced · Connect by address</summary>
           <p className="mb-4 text-xs text-stone-500">
             Enter an <code className="rounded bg-stone-100 px-1">inky-node</code> IP/hostname and
@@ -450,7 +450,7 @@ export function DisplaysPage({ devices, onSelectDisplay, onChanged, onChooseCont
                   type="button"
                   disabled={probing}
                   onClick={handleProbe}
-                  className="flex items-center gap-1 rounded-xl border border-stone-300 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                  className="flex items-center gap-1 rounded-full border border-stone-300 px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
                 >
                   <Search className="h-3.5 w-3.5" />
                   {probing ? '…' : 'Detect'}
@@ -529,7 +529,7 @@ export function DisplaysPage({ devices, onSelectDisplay, onChanged, onChooseCont
             <button
               type="submit"
               disabled={saving}
-              className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-action px-4 py-2.5 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-full bg-action px-4 py-2.5 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
             >
               <Plus className="h-4 w-4" />
               {saving ? 'Connecting…' : 'Connect & open display'}

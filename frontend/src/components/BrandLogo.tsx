@@ -29,12 +29,12 @@ export function BrandLogo({ onClick }: BrandLogoProps) {
           height="35"
           rx="6.5"
           fill="var(--color-stone-900)"
-          stroke="var(--color-surface)"
+          stroke="#fff"
           strokeWidth="2"
         />
         <rect x="16.5" y="20.5" width="37" height="28" rx="3.5" fill="#fffcf4" />
         <g clipPath="url(#brand-sky-clip)">
-          <rect x="19" y="23" width="32" height="23" rx="2" fill="var(--color-action)" />
+          <rect x="19" y="23" width="32" height="23" rx="2" fill="#235bb9" />
           <circle cx="27.5" cy="30.5" r="3.3" fill="#fffcf4" />
           <path
             d="M19 46 L29.5 35.5 L37 42.2 L43.8 33.5 L51 43 V46 Z"
@@ -52,14 +52,7 @@ export function BrandLogo({ onClick }: BrandLogoProps) {
         <circle cx="41.25" cy="57" r="2.1" fill="#f7bb41" />
         <circle cx="47.5" cy="57" r="2.1" fill="#e04f3e" />
       </svg>
-      <span className="flex flex-col leading-none">
-        <span className="text-[1.22rem] font-bold tracking-[-.05em] text-stone-900">
-          Inky<span className="text-action">Docker</span>
-        </span>
-        <span className="mt-0.5 text-[10px] font-medium tracking-[.06em] text-stone-500 uppercase">
-          E-Ink Studio
-        </span>
-      </span>
+      <span className="text-[1.4rem] leading-none font-bold tracking-[-.03em] text-stone-900">InkyDocker</span>
     </>
   )
 

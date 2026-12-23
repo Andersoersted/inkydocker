@@ -7,7 +7,7 @@ from datetime import date, time, timedelta
 from flask import Blueprint, jsonify, request
 
 from backend.extensions import db
-from backend.models import ContentItem, Device, ImmichAlbum, ScheduleRule
+from backend.models import ContentItem, Device, ImmichAlbum, ImmichAsset, ScheduleRule
 from backend.models.schedule import SchedulePlan
 from backend.services.day_plan import Calendar, DAY, overlaps_advanced
 from backend.services.time_helpers import now_local, parse_iso_datetime
@@ -24,7 +24,19 @@ def _day(raw) -> date:
     return day
 
 
-def _entry(rule: ScheduleRule):
+def _album_names(plans) -> dict[int, str]:
+    """The active album behind each individually planned photo, in one query."""
+    photos = {rule.content_id for plan in plans for rule in plan.rules if rule.content_id}
+    if not photos:
+        return {}
+    rows = db.session.execute(
+        db.select(ImmichAsset.content_id, ImmichAlbum.name).join(ImmichAlbum)
+        .where(ImmichAsset.content_id.in_(photos), ImmichAlbum.enabled.is_(True))
+        .order_by(ImmichAlbum.id.desc()))
+    return {content_id: name for content_id, name in rows}
+
+
+def _entry(rule: ScheduleRule, albums=None):
     thumb = rule.content.to_dict()["thumbnail_url"] if rule.content else None
     if not thumb and rule.playlist_content_ids:
         first = db.session.get(ContentItem, rule.playlist_content_ids[0])
@@ -34,6 +46,7 @@ def _entry(rule: ScheduleRule):
         "start": rule.time_block["start"],
         "content_id": rule.content_id,
         "kind": rule.content.kind if rule.content else None,
+        "from_album": (albums or {}).get(rule.content_id),
         "album": rule.immich_album_id,
         "photo_ids": rule.playlist_content_ids,
         "playlist_all": bool(rule.rule_type == "playlist" and not rule.immich_album_id and rule.playlist_content_ids is None),
@@ -60,14 +73,17 @@ def get_plan(device_id):
     monday = first - DAY * first.weekday()
     calendar = Calendar(device_id)
     days = {}
-    plans = {}
+    shown = {}
     for offset in range(42):
         day = monday + DAY * offset
         plan = calendar.on(day)
         days[day.isoformat()] = plan.id if plan else None
-        if plan and plan.id not in plans:
-            plans[plan.id] = dict(id=plan.id, weekdays=plan.weekdays,
-                                  slots=[_entry(rule) for rule in plan.rules])
+        if plan:
+            shown[plan.id] = plan
+    albums = _album_names(shown.values())
+    plans = {plan.id: dict(id=plan.id, weekdays=plan.weekdays,
+                           slots=[_entry(rule, albums) for rule in plan.rules])
+             for plan in shown.values()}
     return jsonify(days=days, plans=plans, now=now.isoformat(), timezone=str(now.tzinfo))
 
 

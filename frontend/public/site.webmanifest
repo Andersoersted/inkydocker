@@ -3,8 +3,8 @@
   "short_name": "InkyDocker",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f2f6fb",
-  "theme_color": "#235bb9",
+  "background_color": "#f0f7f7",
+  "theme_color": "#0b5563",
   "icons": [
     {
       "src": "/icon-192.png",

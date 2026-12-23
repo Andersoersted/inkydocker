@@ -266,7 +266,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
   return (
     <form onSubmit={handleSave} className="mx-auto max-w-2xl space-y-6">
       <div>
-        <h1 className="text-xl font-semibold text-stone-900">Settings</h1>
+        <h1 className="text-4xl leading-tight font-bold">Settings</h1>
         <p className="text-sm text-stone-500">
           Configure Immich album subscriptions, automatic AI photo tagging, and Browserless webpage capture.
         </p>
@@ -275,10 +275,10 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
       {feedback.toast}
 
       {/* Immich Photo Sync */}
-      <div className="rounded-2xl border border-stone-200 bg-surface p-6">
+      <div className="rounded-[1.25rem] bg-surface p-6">
         <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Images className="h-5 w-5 text-emerald-600" />
+            <Images className="h-5 w-5 text-action" />
             <h2 className="text-base font-semibold text-stone-900">Immich Album Sync</h2>
           </div>
           {subscriptions.length > 0 && (
@@ -286,7 +286,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
               type="button"
               onClick={handleSyncAll}
               disabled={immichSyncingAll}
-              className="flex items-center gap-1.5 rounded-lg border border-stone-300 bg-surface px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
+              className="flex items-center gap-1.5 rounded-full border border-stone-300 bg-surface px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${immichSyncingAll ? 'animate-spin' : ''}`} />
               {immichSyncingAll ? 'Syncing…' : 'Sync All Now'}
@@ -295,7 +295,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
         </div>
         <p className="mb-4 text-xs text-stone-500">
           InkyDocker copies photos from subscribed albums into your Library. It never changes or deletes anything in Immich.
-          Testing the connection saves your Immich settings first. Open the album in Library and choose Rotate album to follow additions and removals on a display.
+          Testing the connection saves your Immich settings first. Open an album in the Library to send or schedule single photos, or choose Rotate whole album to follow its additions and removals on a display.
         </p>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -376,7 +376,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
             type="button"
             onClick={handleImmichConnect}
             disabled={immichLoading || aiBusy || saving}
-            className="flex items-center gap-1.5 rounded-xl bg-action px-4 py-2 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-full bg-action px-4 py-2 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${immichLoading ? 'animate-spin' : ''}`} />
             {immichLoading ? 'Connecting…' : 'Save & test Immich'}
@@ -445,7 +445,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
                           type="button"
                           onClick={() => handleToggleSubscribe(album)}
                           disabled={Boolean(busy)}
-                          className={`rounded-lg px-3 py-1.5 text-xs font-medium transition disabled:opacity-50 ${
+                          className={`rounded-full px-3 py-1.5 text-xs font-medium transition disabled:opacity-50 ${
                             album.subscribed
                               ? 'border border-emerald-300 bg-surface text-emerald-700 hover:bg-red-50 hover:border-red-300 hover:text-red-700'
                               : 'bg-action text-on-action hover:bg-action-hover'
@@ -459,7 +459,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
                     {album.subscribed && sub && (
                       <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-emerald-200/70 pt-2 text-[11px] text-stone-600">
                         <span className="inline-flex items-center gap-1 rounded-md bg-surface px-2 py-0.5 font-mono text-stone-700 border border-stone-200">
-                          <Tag className="h-3 w-3 text-emerald-600" />
+                          <Tag className="h-3 w-3 text-action" />
                           {sub.tag_name}
                         </span>
                         <label className="flex items-center gap-1.5">
@@ -489,10 +489,10 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
       </div>
 
       {/* AI Tagging */}
-      <div className="rounded-2xl border border-stone-200 bg-surface p-6">
+      <div className="rounded-[1.25rem] bg-surface p-6">
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Sparkles className="h-5 w-5 text-indigo-600" />
+            <Sparkles className="h-5 w-5 text-action" />
             <h2 className="text-base font-semibold text-stone-900">Automatic AI Photo Tagging</h2>
           </div>
           <label className="flex items-center gap-2 text-sm font-medium text-stone-700">
@@ -524,12 +524,12 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
                 disabled={!settings.ai_enabled || !available || aiBusy || saving}
                 onClick={() => selectModel(model.id)}
                 className={`flex flex-col gap-1 rounded-xl border p-3 text-left disabled:opacity-60 ${
-                  selected ? 'border-indigo-500 bg-indigo-50' : 'border-stone-200 hover:border-indigo-300'
+                  selected ? 'border-action bg-tint' : 'border-stone-200 hover:border-action'
                 }`}
               >
                 <span className="flex w-full items-center gap-1 text-sm font-semibold capitalize">
                   {model.id}
-                  {selected && <Check className="h-4 w-4 text-indigo-600" />}
+                  {selected && <Check className="h-4 w-4 text-action" />}
                   <span className="ml-auto text-xs font-normal text-stone-500">{size}</span>
                 </span>
                 <span className="text-xs font-medium text-stone-800">{model.model_name}</span>
@@ -551,7 +551,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
                 {preparing && (
                   <progress aria-label="Model preparation" max={100}
                     value={state === 'downloading' ? aiStatus.model_progress : undefined}
-                    className="mt-1 block h-1.5 w-full accent-indigo-600" />
+                    className="mt-1 block h-1.5 w-full accent-action" />
                 )}
                 {aiStatus.model_error && (
                   <p className="mt-1 break-words text-red-700">{aiStatus.model_error}</p>
@@ -605,9 +605,9 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
       </div>
 
       {/* Browserless */}
-      <div className="rounded-2xl border border-stone-200 bg-surface p-6">
+      <div className="rounded-[1.25rem] bg-surface p-6">
         <div className="mb-4 flex items-center gap-2">
-          <Globe className="h-5 w-5 text-sky-600" />
+          <Globe className="h-5 w-5 text-action" />
           <h2 className="text-base font-semibold text-stone-900">Browserless Webpage Capture</h2>
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -639,7 +639,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
         <button
           type="submit"
           disabled={saving || aiBusy || immichLoading}
-          className="rounded-xl bg-action px-6 py-2.5 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
+          className="rounded-full bg-action px-6 py-2.5 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
         >
           {saving ? 'Saving…' : 'Save Settings'}
         </button>

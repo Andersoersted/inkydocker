@@ -134,7 +134,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
                 setTab(key)
                 setError(null)
               }}
-              className={`flex flex-col items-center justify-center gap-1.5 rounded-xl px-1 py-2 text-xs sm:flex-row sm:text-sm font-medium transition ${
+              className={`flex flex-col items-center justify-center gap-1.5 rounded-full px-1 py-2 text-xs sm:flex-row sm:text-sm font-medium transition ${
                 tab === key
                   ? 'bg-action text-on-action'
                   : 'text-stone-600 hover:bg-stone-200/70'
@@ -174,7 +174,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
               <p className="mt-1 text-xs text-stone-500">
                 Supports JPEG, PNG, WebP, GIF, and HEIC — automatically AI-tagged in the background
               </p>
-              <label className="mt-5 cursor-pointer rounded-xl bg-action px-5 py-2.5 text-sm font-medium text-on-action transition hover:bg-action-hover">
+              <label className="mt-5 cursor-pointer rounded-full bg-action px-5 py-2.5 text-sm font-medium text-on-action transition hover:bg-action-hover">
                 {busy ? 'Uploading…' : 'Choose Photos'}
                 <input
                   type="file"
@@ -226,7 +226,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
                 <button
                   type="submit"
                   disabled={busy}
-                  className="rounded-xl bg-action px-5 py-2 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
+                  className="rounded-full bg-action px-5 py-2 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
                 >
                   {busy ? 'Capturing…' : 'Capture Webpage'}
                 </button>
@@ -370,7 +370,7 @@ export function AddContentModal({ onClose, onCreated }: AddContentModalProps) {
                 <button
                   type="submit"
                   disabled={busy}
-                  className="rounded-xl bg-action px-5 py-2 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
+                  className="rounded-full bg-action px-5 py-2 text-sm font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
                 >
                   {busy ? 'Rendering…' : 'Create Smart Widget'}
                 </button>

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { DayPlanner } from '../components/DayPlanner'
 import type { ScheduleTarget } from '../App'
 import { Dialog, useConfirmation } from '../components/Dialog'
@@ -59,27 +59,35 @@ function ruleBadge(rule: ScheduleRule): string {
 }
 
 export function SchedulePage(props: SchedulePageProps & {
+  notices: ReactNode
+  displaysLoaded: boolean
   onOpenAdd: () => void
   initialTarget?: ScheduleTarget
   onTargetHandled: () => void
 }) {
   const advanced = useRef<HTMLDetailsElement>(null)
   const [expanded, setExpanded] = useState(false)
-  const { displayId, retry } = props
-  return <div className="space-y-5">
-    {retry && <Notice error retry={retry}>Could not load advanced schedules.</Notice>}
-    <DayPlanner key={displayId} {...props} onAdvanced={() => {
+  const { devices, displayId, notices, displaysLoaded, retry } = props
+  const ready = devices.some(d => d.id === displayId)
+  return <main>
+    {ready && <DayPlanner key={displayId} {...props} onAdvanced={() => {
       setExpanded(true)
       advanced.current?.scrollIntoView({ block: 'start' })
-    }} />
-    <details ref={advanced} className="scroll-mt-32 text-stone-700" open={expanded}
-      onToggle={event => setExpanded(event.currentTarget.open)}>
-      <summary className="mb-4 py-2 text-sm font-medium">Advanced schedules{props.schedules.length ? ' (' + props.schedules.length + ')' : ''}</summary>
-      {expanded && !retry && (props.loading
-        ? <p role="status">Loading advanced schedules…</p>
-        : <AdvancedSchedules key={displayId} {...props} />)}
-    </details>
-  </div>
+    }} />}
+    {!ready && <div className="band" />}
+    <div className="page">
+      {notices}
+      {displaysLoaded && !devices.length && <p className="mb-6 text-lg">Add a display to start planning.</p>}
+      {retry && <Notice error retry={retry}>Could not load advanced schedules.</Notice>}
+      <details ref={advanced} className="scroll-mt-4 text-stone-700" open={expanded}
+        onToggle={event => setExpanded(event.currentTarget.open)}>
+        <summary className="py-2 font-semibold">Advanced schedules{props.schedules.length ? ' (' + props.schedules.length + ')' : ''}</summary>
+        {expanded && !retry && <div className="mt-4">{props.loading
+          ? <p role="status">Loading advanced schedules…</p>
+          : <AdvancedSchedules key={displayId} {...props} />}</div>}
+      </details>
+    </div>
+  </main>
 }
 
 function AdvancedSchedules({ devices, schedules, displayId, onSelectDisplay, onOpenNew, onChanged, zone }: SchedulePageProps) {
@@ -200,7 +208,7 @@ function AdvancedSchedules({ devices, schedules, displayId, onSelectDisplay, onO
         <button
           type="button"
           onClick={() => onOpenNew({})} disabled={!devices.some(d => d.id === displayId)}
-          className="flex items-center gap-2 rounded-xl bg-action px-4 py-2 text-sm font-medium text-on-action hover:bg-action-hover"
+          className="flex items-center gap-2 rounded-full bg-action px-4 py-2 text-sm font-medium text-on-action hover:bg-action-hover"
         >
           <Plus className="h-4 w-4" />
           New Schedule
@@ -262,7 +270,7 @@ function AdvancedSchedules({ devices, schedules, displayId, onSelectDisplay, onO
             {editError && <p role="alert" className="text-sm text-red-700">{editError}</p>}
             <div className="flex justify-end gap-3 text-sm">
               <button type="button" onClick={() => setEdit(null)}>Cancel</button>
-              <button disabled={busyId !== null} className="rounded-xl bg-action px-4 py-2 text-on-action">Save timing</button>
+              <button disabled={busyId !== null} className="rounded-full bg-action px-4 py-2 text-on-action">Save timing</button>
             </div>
           </form>
         </Dialog>
@@ -280,7 +288,7 @@ function AdvancedSchedules({ devices, schedules, displayId, onSelectDisplay, onO
       )}
 
       {/* 7-Day Visual Strip */}
-      <div className="rounded-2xl border border-stone-200 bg-surface p-4">
+      <div className="rounded-[1.25rem] bg-surface p-4">
         <div className="mb-3 flex items-center gap-2 text-xs font-semibold tracking-wide text-stone-500 uppercase">
           <Calendar className="h-4 w-4" /> Next 7 days {zoneHint(zone)}
         </div>
@@ -409,7 +417,7 @@ function AdvancedSchedules({ devices, schedules, displayId, onSelectDisplay, onO
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                <button type="button" className="rounded-xl border border-stone-200 px-3 py-1.5 text-xs hover:bg-stone-50"
+                <button type="button" className="rounded-full border border-stone-200 px-3 py-1.5 text-xs hover:bg-stone-50"
                   onClick={() => {
                     setEditError('')
                     setEdit({
@@ -433,7 +441,7 @@ function AdvancedSchedules({ devices, schedules, displayId, onSelectDisplay, onO
                   disabled={busyId === rule.id}
                   onClick={() => handleRunNow(rule)}
                   title="Run now"
-                  className="flex items-center gap-1 rounded-xl bg-action px-3 py-1.5 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
+                  className="flex items-center gap-1 rounded-full bg-action px-3 py-1.5 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
                 >
                   <Play className="h-3.5 w-3.5" /> Run Now
                 </button>

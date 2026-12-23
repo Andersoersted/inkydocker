@@ -1,19 +1,32 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronLeft, ChevronRight, GripVertical, Images, Library, Plus, Repeat } from 'lucide-react'
+import { ChevronLeft, ChevronRight, GripVertical, Images, Repeat, Send } from 'lucide-react'
 import { useSlotSwap } from './useSlotSwap'
 import { api, type DayPlan, type Device, type PlanSlot, type ScheduleRule } from '../api/client'
 import { albumLabel, useImmichAlbums } from './ImmichAlbums'
 import type { ScheduleTarget } from '../App'
 import { Notice, useFeedback } from './Feedback'
 import { zoneHint } from '../api/time'
-import { albumChoice, itemChoice, PlannerLibrary, plannerDragType } from './PlannerLibrary'
-import { cadence, dateLabel, dayNames, PlanEditor, weekday, type Edit } from './PlanEditor'
+import { albumChoice, itemChoice, pickedChoice, PlannerLibrary, plannerDragType } from './PlannerLibrary'
+import { useConfirmation } from './Dialog'
+import { DisplayedTitle, wallColor } from './DisplayWall'
+import { DisplayFrame } from './DisplayFrame'
+import { dateLabel, dayNames, interval, PlanEditor, weekday, type Edit } from './PlanEditor'
 
 type View = 'Day' | 'Week' | 'Month'
 type Choice = Omit<PlanSlot, 'start'>
 const iso = (date: Date) => date.toISOString().slice(0, 10)
 const shift = (date: string, days: number) => iso(new Date(Date.parse(date) + days * 86_400_000))
+const rotates = (slot: PlanSlot) => !!slot.album || !!slot.playlist_all || Array.isArray(slot.photo_ids)
+function describe(slot: PlanSlot) {
+  if (rotates(slot)) {
+    const what = slot.album ? 'Whole album' : slot.photo_ids ? 'Picked photos' : 'Library photos'
+    return `${what} · every ${interval(slot.minutes ?? 180)}${slot.order === 'shuffle' ? ' · shuffled' : ''}`
+  }
+  if (slot.minutes) return `Refreshes every ${interval(slot.minutes)}`
+  if (slot.from_album) return `One photo from ${slot.from_album}`
+  return slot.kind === 'photo' ? 'Photo' : 'Refreshes once at the start'
+}
 const dateDay = (date: string) => String(Number(date.slice(-2)))
 const short = (date: string) => dateLabel(date, { day: 'numeric', month: 'short' })
 
@@ -81,8 +94,9 @@ export function DayPlanner({ devices, displayId, onSelectDisplay, initialTarget,
   const [cursor, setCursor] = useState('')
   const [view, setView] = useState<View>('Day')
   const [edit, setEdit] = useState<Edit>()
-  const [libraryOpen, setLibraryOpen] = useState(false)
-  const library = useRef<HTMLDivElement>(null)
+  const [chosen, setChosen] = useState<{ date: string; start: string }>()
+  const [working, setWorking] = useState(false)
+  const { ask, dialog } = useConfirmation()
   const [hot, setHot] = useState('')
   const drag = useRef<Choice | null>(null)
   const lookup = useImmichAlbums()
@@ -99,37 +113,34 @@ export function DayPlanner({ devices, displayId, onSelectDisplay, initialTarget,
   const today = data?.now.slice(0, 10) ?? ''
   const date = cursor || today
 
-  useEffect(() => {
-    if (!libraryOpen || !library.current) return
-    library.current.scrollIntoView({ block: 'start' })
-    library.current.querySelector<HTMLElement>('[draggable="true"]')?.focus({ preventScroll: true })
-  }, [libraryOpen])
-
   function getPlan(day: string): DayPlan | undefined {
     const id = data?.days[day]
     return id ? data?.plans[id] : undefined
   }
 
   useEffect(() => {
-    if (!initialTarget || !data || !device) return
-    const { album, item } = initialTarget
-    if (!album && !item) return
-    setShortcut(initialTarget)
+    // A cached plan may predate the last edit, and saving against it would be refused.
+    if (!initialTarget || !data || !device || calendar.isFetching) return
+    const { album, item, photos } = initialTarget
+    if (!album && !item && !photos) return
+    setShortcut(photos ? undefined : initialTarget)
     const id = data.days[date]
     const plan = id ? data.plans[id] : undefined
     setEdit({ kind: 'slot', plan, date, index: -1, slot: {
-      ...(album ? albumChoice(album, lookup.data ?? []) : itemChoice(item!)), start: defaultStart(date, data.now, plan?.slots ?? []),
+      ...(album ? albumChoice(album, lookup.data ?? []) : photos ? pickedChoice(photos) : itemChoice(item!)), start: defaultStart(date, data.now, plan?.slots ?? []),
     } })
     onTargetHandled()
-  }, [initialTarget, data, date, device, lookup.data, onTargetHandled])
+  }, [initialTarget, data, calendar.isFetching, date, device, lookup.data, onTargetHandled])
 
   const plan = getPlan(date)
   const swap = useSlotSwap(device?.id, date, plan)
-  if (!device && devices.length) return null
-  if (!device) return <p className="text-sm text-stone-600">Add a display to start planning.</p>
-  if (!data) return calendar.isError
-    ? <Notice error retry={() => calendar.refetch()}>Could not load the plan.</Notice>
-    : <p role="status" className="p-5 text-sm text-stone-600">Loading schedule…</p>
+  if (!device) return null
+  if (!data) return <div className="planner-split" style={wallColor(devices, device.id)}>
+    <div className="planner-wall"><div><DisplayFrame device={device} /></div></div>
+    <div className="page sm:pt-(--header)!">{calendar.isError
+      ? <Notice error retry={() => calendar.refetch()}>Could not load the plan.</Notice>
+      : <p role="status" className="text-stone-600">Loading schedule…</p>}</div>
+  </div>
 
   const now = data.now
   function closeEditor() { setShortcut(undefined); setEdit(undefined) }
@@ -203,68 +214,116 @@ export function DayPlanner({ devices, displayId, onSelectDisplay, initialTarget,
   const monthDays = days.slice(0, days[35].slice(0, 7) === date.slice(0,7) ? 42 : 35)
   const oneOffs = days.filter(d => d.startsWith(date.slice(0,7)) && exception(d))
 
-  return <section aria-label="Schedule planner" aria-busy={swap.saving} inert={swap.saving} className="planner space-y-4 text-stone-900">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex min-w-0 items-center gap-2">
-        <h1 className="text-xl font-semibold">Schedule</h1>
-        <span className="text-stone-400">/</span>
-        {devices.length === 1 ? <span className="truncate text-base text-stone-600">{device.friendly_name}</span>
-          : <select aria-label="Target display" value={device.id} className="min-w-0 max-w-48 truncate rounded-lg bg-surface p-2 text-sm"
-              onChange={e => onSelectDisplay(Number(e.target.value))}>
-              {devices.map(d => <option value={d.id} key={d.id}>{d.friendly_name}</option>)}
-            </select>}
-      </div>
-      <button type="button" className="flex items-center gap-2 text-sm font-medium text-action md:hidden"
-        aria-label="Toggle schedule library" aria-expanded={libraryOpen} onClick={() => setLibraryOpen(!libraryOpen)}>
-        <Library size={16}/>{libraryOpen ? 'Close library' : 'Library'}</button>
-      <div role="group" aria-label="Calendar view" className="flex w-full rounded-xl bg-stone-100 p-1 sm:w-auto">
-        {(['Day', 'Week', 'Month'] as const).map(v =>
-          <button type="button" key={v} aria-pressed={view === v} onClick={() => setView(v)}
-            className="min-h-10 flex-1 rounded-lg px-5 text-sm font-medium text-stone-600 aria-pressed:bg-surface aria-pressed:text-action aria-pressed:shadow-sm">{v}</button>)}
+  // The frame shows the chosen row, or whatever the plan has on screen by now.
+  const running = date === today ? slots.filter(x => x.start <= now.slice(11, 16)).length - 1 : -1
+  const picked = chosen?.date === date ? slots.findIndex(x => x.start === chosen.start) : -1
+  const focus = picked >= 0 ? picked : Math.max(0, running)
+  const shown = slots[focus] && resolve(slots[focus])
+  const editShown = () => setEdit({ kind: 'slot', date, plan, slot: shown, index: focus })
+
+  async function run(action: () => Promise<unknown>, done: string) {
+    setWorking(true)
+    try {
+      await action()
+      feedback.success(done)
+    } catch (error) {
+      feedback.failure(error)
+    } finally {
+      setWorking(false)
+      onChanged()
+    }
+  }
+  function removeShown() {
+    const { start, title } = shown
+    ask({
+      question: `Remove “${title}” at ${start}?`,
+      detail: plan?.weekdays.length ? `Only on ${short(date)}. Other days keep it.` : undefined,
+      action: 'Remove', destructive: true,
+      proceed: () => run(() => api.saveDay(device!.id, {
+        date, previous: plan!.id, slots: slots.filter(x => x.start !== start), weekdays: [],
+      }), `Removed ${title} from ${short(date)}`),
+    })
+  }
+
+  return <section aria-label="Schedule planner" aria-busy={swap.saving} inert={swap.saving}
+    className="planner planner-split" style={wallColor(devices, device.id)}>
+    <div className="planner-wall">
+      <div role="region" aria-label="Selected in the plan" className="flex items-center gap-4 min-[60rem]:flex-col min-[60rem]:items-stretch min-[60rem]:gap-9">
+        <div className="w-[42%] max-w-64 shrink-0 min-[60rem]:w-full min-[60rem]:max-w-none">
+          <DisplayFrame device={device} preview={!shown ? undefined : shown.kind === 'photo' && shown.content_id
+            ? { url: api.previewUrl(shown.content_id, device, 0), title: shown.title }
+            : shown.thumbnail ? { url: shown.thumbnail, title: shown.title, cover: true } : undefined} />
+        </div>
+        <div className="min-w-0 flex-1">
+          {shown ? <>
+            <p className="text-4xl leading-none font-bold tracking-[-.045em] tabular-nums min-[60rem]:text-7xl">{shown.start}</p>
+            <h2 className="mt-1 text-xl leading-tight font-bold wrap-anywhere min-[60rem]:text-3xl">{shown.title}</h2>
+            <p className="max-[60rem]:text-sm">{describe(shown)}{focus === running && ' · Now'}</p>
+            <div className="mt-3 flex flex-wrap gap-2 max-[60rem]:hidden">
+              <button type="button" className="wall-button primary" onClick={editShown}>Edit</button>
+              {shown.content_id && <button type="button" className="wall-button" disabled={working} title={'Send to ' + device.friendly_name}
+                onClick={() => run(() => api.sendContent(shown.content_id!, device.id), `Sent ${shown.title} to ${device.friendly_name}`)}>
+                <Send className="size-4.5" /> Send now</button>}
+              <button type="button" className="wall-button" disabled={working} onClick={removeShown}>Remove</button>
+            </div>
+          </> : <>
+            <h2 className="text-2xl leading-tight font-bold min-[60rem]:text-3xl">Nothing planned</h2>
+            <p className="wrap-anywhere">On the wall now: <DisplayedTitle device={device} /></p>
+          </>}
+        </div>
       </div>
     </div>
-    <div className="grid items-start gap-5 md:grid-cols-[minmax(240px,27%)_minmax(0,1fr)]">
-      <div ref={library} className={libraryOpen ? 'scroll-mt-44' : 'hidden md:block'}>
-        {lookup.isError && <Notice error retry={() => lookup.refetch()}>Could not load albums.</Notice>}
-        <PlannerLibrary albums={albums} onAdd={onOpenAdd} onPick={source => pick(source)}
-          onDrag={source => { drag.current = source; setHot('') }} />
-      </div>
-      <div className="min-w-0 space-y-4 rounded-2xl bg-surface p-3 sm:p-5 lg:p-6">
+    <div className="min-w-0 space-y-4 px-3.5 pt-6 sm:px-8 min-[60rem]:px-10 min-[60rem]:pt-[calc(var(--header)+1.5rem)]">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <h1 className="text-4xl leading-tight font-bold">Schedule</h1>
+            {devices.length === 1 ? <span className="truncate text-lg font-semibold text-stone-600">{device.friendly_name}</span>
+              : <select aria-label="Target display" value={device.id} className="min-h-11 max-w-52 min-w-0 truncate rounded-full bg-surface px-3.5 font-semibold"
+                  onChange={e => onSelectDisplay(Number(e.target.value))}>
+                  {devices.map(d => <option value={d.id} key={d.id}>{d.friendly_name}</option>)}
+                </select>}
+          </div>
+          <div role="group" aria-label="Calendar view" className="underline-tabs -mx-3 flex">
+            {(['Day', 'Week', 'Month'] as const).map(v =>
+              <button type="button" key={v} aria-pressed={view === v} onClick={() => setView(v)}>{v}</button>)}
+          </div>
+        </div>
         <div className="flex flex-wrap items-center gap-x-1 gap-y-2">
-          <button type="button" className="gallery-action" aria-label={'Previous ' + view.toLowerCase()} onClick={() => move(-1)}><ChevronLeft size={18}/></button>
-          <button type="button" className="gallery-action" aria-label={'Next ' + view.toLowerCase()} onClick={() => move(1)}><ChevronRight size={18}/></button>
-          <h2 aria-live="polite" className="mr-auto text-base font-semibold sm:ml-2 sm:text-xl">{heading}</h2>
-          {zoneHint(data.timezone) && <span className="text-xs text-stone-500">{data.timezone}</span>}
-          {date !== today && <button type="button" onClick={() => setCursor('')} className="min-h-10 px-2 text-sm text-action">Today</button>}
+          <button type="button" className="gallery-action -ml-2" aria-label={'Previous ' + view.toLowerCase()} onClick={() => move(-1)}><ChevronLeft size={20}/></button>
+          <button type="button" className="gallery-action" aria-label={'Next ' + view.toLowerCase()} onClick={() => move(1)}><ChevronRight size={20}/></button>
+          <h2 aria-live="polite" className="mr-auto text-lg font-bold sm:ml-1">{heading}</h2>
+          {zoneHint(data.timezone) && <span className="text-sm text-stone-500">{data.timezone}</span>}
+          {date !== today && <button type="button" onClick={() => setCursor('')} className="min-h-10 px-2 font-semibold text-action">Today</button>}
         </div>
         {view === 'Day' && <>
           <div className="grid grid-cols-7 gap-1" role="group" aria-label="Choose day">
             {week.map((d,i) => <button key={d} type="button" {...drop(d)} onClick={() => openDay(d)}
               aria-label={dateLabel(d, { weekday:'long', month:'long', day:'numeric' })} aria-pressed={date === d}
-              className="relative flex flex-col items-center gap-1 rounded-xl py-2 text-xs text-stone-600 hover:bg-stone-50 aria-pressed:bg-action aria-pressed:text-on-action">
-              {dayNames[i].slice(0,3)}<span className="text-base font-semibold">{dateDay(d)}</span>
+              className="relative flex flex-col items-center rounded-2xl pt-1.5 pb-2.5 text-sm font-medium hover:bg-stone-100 aria-pressed:bg-action aria-pressed:text-on-action">
+              {dayNames[i].slice(0,3)}<span className="text-2xl leading-tight font-bold">{dateDay(d)}</span>
               {exception(d) && d !== date && <span className="absolute bottom-1 size-1 rounded-full bg-amber-700"/>}
             </button>)}
           </div>
-          <div className="divide-y divide-stone-100">
+          <div className="space-y-0.5">
             {rows.map(row => 'rule' in row
               ? <button type="button" key={'old'+row.rule.id} className="plan-row" onClick={onAdvanced}>
                   <time>{row.start}</time><span className="truncate font-medium">{row.rule.name}</span>
-                  <span className="ml-auto text-xs text-stone-500">Advanced</span><ChevronRight size={16}/>
+                  <span className="ml-auto text-sm text-stone-500">Advanced</span><ChevronRight size={16}/>
                 </button>
               : <button type="button" key={row.index} {...drop(date,row.index)} {...swap.row(row.index)} className="plan-row"
-                  onClick={() => setEdit({ kind:'slot', date, plan, slot:row.slot, index:row.index })}>
+                  aria-pressed={row.index === focus}
+                  onClick={() => {
+                    setChosen({ date, start: row.start })
+                    // On a small screen the frame is out of sight, so go straight to the editor.
+                    if (row.index === focus || window.innerWidth < 960) setEdit({ kind:'slot', date, plan, slot:row.slot, index:row.index })
+                  }}>
                   <time>{row.start}</time>
-                  {row.slot.thumbnail ? <img alt="" draggable={false} src={row.slot.thumbnail} className="h-10 w-14 rounded-lg object-cover sm:h-12 sm:w-20" /> : <Images size={22} />}
+                  {row.slot.thumbnail
+                    ? <img alt="" draggable={false} src={row.slot.thumbnail} className={'aspect-5/3 w-14 shrink-0 object-cover sm:w-20 ' + (rotates(row.slot) ? 'print-stack small' : '')} />
+                    : <span className="print-stack small grid aspect-5/3 w-14 shrink-0 place-items-center bg-stone-100 sm:w-20"><Images size={20} /></span>}
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{row.slot.title}</span>
-                    {row.slot.minutes && (
-                      <span className="block text-xs text-stone-500 sm:text-sm">
-                        {row.slot.album || row.slot.playlist_all || Array.isArray(row.slot.photo_ids)
-                          ? `Every ${cadence(row.slot.minutes)} · ${row.slot.order === 'shuffle' ? 'Shuffle' : 'Numeric'}`
-                          : `Refresh every ${cadence(row.slot.minutes)}`}
-                      </span>
-                    )}
+                    <span className="block truncate text-lg leading-tight font-bold">{row.slot.title}</span>
+                    <span className="block truncate text-sm text-stone-500">{describe(row.slot)}</span>
                     {row.slot.error && <span className="block text-xs text-amber-700">{row.slot.error}</span>}
                   </span>
                   {slots.length > 1
@@ -277,14 +336,9 @@ export function DayPlanner({ devices, displayId, onSelectDisplay, initialTarget,
           {swap.error && <p role="alert" className="text-sm text-red-700">{swap.error}
             <button type="button" onClick={swap.dismiss} className="ml-3 text-action">Dismiss</button>
           </p>}
-          <div {...drop(date)} className={'rounded-xl border border-dashed border-stone-300 bg-stone-50 text-center text-sm ' + (rows.length ? '' : 'py-10')}>
-            <p className="hidden p-4 text-stone-500 md:block">
-              {swap.active >= 0 ? 'Drop on another item to swap places' : 'Drag an item here or click it in the library'}
-            </p>
-            <button type="button" className="flex w-full items-center justify-center gap-2 p-4 font-medium text-action md:hidden"
-              onClick={() => libraryOpen ? library.current?.scrollIntoView({ block: 'start' }) : setLibraryOpen(true)}>
-              <Plus size={17}/>Choose from library
-            </button>
+          <div {...drop(date)} className={'rounded-2xl border-2 border-dashed border-stone-300 text-center text-sm text-stone-500 ' +
+            (rows.length ? 'p-3 max-lg:hidden' : 'px-4 py-8')}>
+            {swap.active >= 0 ? 'Drop on another item to swap places' : rows.length ? 'Drop here to add to the day' : 'Nothing planned. Choose something below.'}
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             {swap.last ? <span role="status" className="text-stone-500">Swapped {swap.last.times.join(' ↔ ')} · <button type="button" onClick={swap.undo} className="font-medium text-action">Undo</button>
@@ -293,7 +347,7 @@ export function DayPlanner({ devices, displayId, onSelectDisplay, initialTarget,
               : plan?.weekdays.length ? <span className="text-stone-500">{repeatLabel(plan.weekdays)} · Edits apply to {short(date)} only.</span>
               : <span className="text-stone-500">Edits apply to {short(date)} only.</span>}
             {(!!slots.length || exception(date)) && <button type="button" onClick={() => setEdit({kind:'repeat',date,plan})}
-              className="flex min-h-10 items-center gap-1.5 font-medium text-action"><Repeat size={16}/>{slots.length ? 'Repeat weekly' : 'Clear weekdays…'}</button>}
+              className="wall-button"><Repeat size={18}/>{slots.length ? 'Repeat weekly' : 'Clear weekdays…'}</button>}
           </div>
         </>}
         {view === 'Week' && <div className="divide-y divide-stone-100">
@@ -331,18 +385,21 @@ export function DayPlanner({ devices, displayId, onSelectDisplay, initialTarget,
             </button>)}
           </div>}
         </>}
-      </div>
+        {lookup.isError && <Notice error retry={() => lookup.refetch()}>Could not load albums.</Notice>}
+        <PlannerLibrary albums={albums} onAdd={onOpenAdd} onPick={source => pick(source)}
+          onDrag={source => { drag.current = source; setHot('') }} />
     </div>
+    {dialog}
     {feedback.toast}
     {edit && <PlanEditor edit={edit} device={device} now={now} zone={data.timezone} onClose={closeEditor}
       onAdvanced={shortcut ? start => {
         closeEditor()
         onOpenNew({ ...shortcut, start })
       } : undefined}
-      onSaved={repeated => {
+      onSaved={(repeated, start) => {
         closeEditor()
-        setLibraryOpen(false)
         setCursor(edit.date)
+        if (start) setChosen({ date: edit.date, start })
         if (edit.kind === 'repeat') setView('Week')
         feedback.success((repeated || edit.kind === 'repeat' ? 'Weekly plan updated for ' : 'Day plan updated for ') + device.friendly_name)
         onChanged()

@@ -16,9 +16,10 @@ export function PhotoSource({ source, onChange }: {
   onChange: (source: Source) => void
 }) {
   const [search, setSearch] = useState('')
-  const albums = useImmichAlbums(source.mode === 'immich')
+  const [album, setAlbum] = useState('')
+  const albums = useImmichAlbums(source.mode !== 'all')
   const update = (patch: Partial<Source>) => onChange({ ...source, ...patch })
-  const photos = useContentPage({ kind: 'photo', search, enabled: source.mode === 'picked' })
+  const photos = useContentPage({ kind: 'photo', search, album, enabled: source.mode === 'picked' })
   return (
     <fieldset className="space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-3">
       <legend className="sr-only">Photos to rotate</legend>
@@ -32,11 +33,16 @@ export function PhotoSource({ source, onChange }: {
       </div>
       {source.mode === 'picked' && (
         <>
+          {!!albums.data?.length && <select aria-label="Show photos from" value={album} onChange={event => setAlbum(event.target.value)}
+            className="w-full rounded-lg border border-stone-300 bg-surface px-3 py-2 text-sm">
+            <option value="">All photos</option>
+            {albums.data.map(a => <option key={a.id} value={a.immich_album_id}>{albumLabel(a, albums.data)}</option>)}
+          </select>}
           <input type="search" aria-label="Find photos" placeholder="Search titles or tags" value={search}
             onChange={event => setSearch(event.target.value)} className="w-full rounded-lg border border-stone-300 bg-surface px-3 py-2 text-sm" />
           {photos.error ? <Notice error retry={() => photos.retry()}>Could not load photos.</Notice> : photos.pending
-            ? <p>Loading photos…</p> : !photos.items.length && <p>{search
-              ? <>No matching photos. <button type="button" className="text-action underline" onClick={() => setSearch('')}>Clear filters</button></>
+            ? <p>Loading photos…</p> : !photos.items.length && <p>{search || album
+              ? <>No matching photos. <button type="button" className="text-action underline" onClick={() => { setSearch(''); setAlbum('') }}>Clear filters</button></>
               : 'Add photos in Library first.'}</p>}
           <div key={photos.pager.page} className="grid max-h-48 grid-cols-3 gap-2 overflow-auto sm:grid-cols-4">
             {photos.items.map(photo => {

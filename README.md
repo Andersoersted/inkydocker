@@ -58,9 +58,9 @@ Uncomment the `browserless` service in `docker-compose.yml` (or point **Settings
 
 ### Plan a display
 
-From Library, **Crop & Edit → Schedule** saves the crop and opens the day editor with that photo. **Rotate album** opens the same editor with the album. **Add to day** affects only the selected date. Choose **Advanced schedule** in the editor to carry the selection and start time into a separate rule. New album rotations start at three hours in both editors. Schedule times follow the hub time zone, shown when it differs from your browser.
+From Library, **Crop & Edit → Schedule** saves the crop and opens the day editor with that photo. Tick one or more photos in Library and choose **Schedule this** or **Schedule these** to add just those. Open an Immich album and choose **Rotate whole album** to use all of it. **Add to day** affects only the selected date. Choose **Advanced schedule** in the editor to carry the selection and start time into a separate rule. New album rotations start at three hours in both editors. Schedule times follow the hub time zone, shown when it differs from your browser.
 
-In **Schedule**, choose the display and a day. Drag a photo, widget, page or subscribed album from the library onto the day and set its start time. You can also click an item or tap **Choose from library**. Use **Add** to import photos or create a widget. Drop onto an existing row to replace it at the same time.
+In **Schedule**, choose the display and a day. Drag a photo, widget or page from **Add to the day** onto the day and set its start time, or click it. Choose an Immich album there to pick a single photo from it, or **Whole album** to rotate all of it. Use **New content** to import photos or create a widget. Drop onto an existing row to replace it at the same time.
 
 - Drag one scheduled item onto another to swap their places. The times stay fixed. On touchscreens, drag the grip at the right. With a keyboard, use **Alt + ↑** or **Alt + ↓**. Choose **Undo** to reverse the swap.
 - A photo, widget or page stays on the display until the next change. An album changes photos every three hours by default. **Numeric** sorts original filenames so 2.jpg comes before 10.jpg. **Shuffle** cycles through the available photos before repeating.
@@ -78,8 +78,8 @@ Open **Advanced schedules → New Schedule** for explicit time blocks and standa
 
 1. Open **Settings → Immich Album Sync**. Enter the server URL and a read-only key with `album.read`, `asset.read`, `asset.view` and, for originals, [`asset.download`](https://github.com/immich-app/immich/blob/main/server/src/controllers/asset-media.controller.ts). Choose **Original** to preserve the downloaded files, including their metadata. **Preview** uses smaller copies.
 2. Select **Save & test Immich**, then **Subscribe**. Testing saves the Immich settings first. InkyDocker copies photos into a local album with the same name. Videos are skipped. A photo in several albums uses one local file.
-3. In **Library**, select the display and open the album. To adjust framing, open a photo and choose **Save Only** for that display. Cropping and resizing happen at display time. The local original stays intact.
-4. Choose **Rotate album**, set the time, interval and order, then choose **Add to day**. For a favorites filter, use **Schedule → Advanced schedules → New Schedule → Photo Rotation → Immich album**.
+3. In **Library**, choose the display and open the album under **Albums from Immich**. Its photos work like any other: preview, send, schedule or tick several. To adjust framing, open a photo and choose **Save Only** for that display. Cropping and resizing happen at display time. The local original stays intact.
+4. To follow the album itself, choose **Rotate whole album**, set the time, interval and order, then choose **Add to day**. For a favorites filter, use **Schedule → Advanced schedules → New Schedule → Photo Rotation → Immich album**.
 5. Add or remove photos in Immich. After a successful sync, the next scheduled refresh uses the current album. The rotation follows the album through renames. Albums with identical names stay separate.
 
 New installations check for changes every 15 minutes. Existing hubs keep their saved interval. Set **Auto-Sync Interval** to zero for manual sync. Use **Sync now** in Library for one album or **Sync All Now** in Settings for all subscriptions. Advanced schedules also offer **Run Now** to display the next photo immediately after syncing.

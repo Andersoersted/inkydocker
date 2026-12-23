@@ -3,13 +3,17 @@ import { Monitor } from 'lucide-react'
 import type { Device } from '../api/client'
 import { confirmedPreview } from './DeliveryStatus'
 
-interface DisplayFrameProps {
-  device: Device
-  compact?: boolean
-  preview?: { url: string; title: string; hardware?: boolean; onError?: () => void }
+export interface FramePreview {
+  url: string
+  title: string
+  /** Straight from the panel, so a portrait display still needs turning. */
+  hardware?: boolean
+  /** A photo to crop into the frame, rather than a render made for this display. */
+  cover?: boolean
+  onError?: () => void
 }
 
-export function DisplayFrame({ device, compact, preview }: DisplayFrameProps) {
+export function DisplayFrame({ device, preview }: { device: Device; preview?: FramePreview }) {
   const url = preview?.url ?? confirmedPreview(device)
   const [failed, setFailed] = useState<string>()
   const [width, height] = device.resolution.toLowerCase().split('x').map(Number)
@@ -19,16 +23,15 @@ export function DisplayFrame({ device, compact, preview }: DisplayFrameProps) {
   // Confirmed managed frames contain the hardware rotation. The content
   // preview endpoint already returns the upright, device-specific crop.
   const rotate = (preview ? preview.hardware : device.managed) && portrait
-  const maxWidth = aspect < 1 ? (compact ? '32px' : 'min(50%, 28vh)') : undefined
 
   return (
-    <div className={compact ? 'display-wall compact' : 'display-wall'}>
-      {url && failed !== url ? (
-        <div className="display-frame" style={{ maxWidth }}>
-          <div className="display-mat">
-            <div className="relative overflow-hidden" style={{ aspectRatio: aspect }}>
+    <div className="display-wall" data-portrait={aspect < 1}>
+      <div className="display-frame">
+        <div className="display-mat">
+          <div className="@container relative overflow-hidden" style={{ aspectRatio: aspect }}>
+            {url && failed !== url ? (
               <img key={url} src={url} alt={preview?.title ?? device.last_sent?.title ?? 'Confirmed preview'}
-                className="absolute top-1/2 left-1/2 max-w-none -translate-1/2 object-contain"
+                className={'absolute top-1/2 left-1/2 max-w-none -translate-1/2 ' + ((preview ? preview.cover : !device.managed) ? 'object-cover' : 'object-contain')}
                 style={{
                   width: rotate ? (100 / aspect) + '%' : '100%',
                   height: rotate ? (100 * aspect) + '%' : '100%',
@@ -38,15 +41,15 @@ export function DisplayFrame({ device, compact, preview }: DisplayFrameProps) {
                   setFailed(url)
                   preview?.onError?.()
                 }} />
-            </div>
+            ) : (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center text-sm text-[#48666e]">
+                <Monitor className="size-5" />
+                <span className="@max-[7rem]:sr-only">{url || device.last_sent_at ? 'Preview unavailable' : 'No image yet'}</span>
+              </div>
+            )}
           </div>
         </div>
-      ) : (
-        <div className="flex aspect-5/3 w-full flex-col items-center justify-center gap-2 text-center text-sm text-stone-600">
-          <Monitor className="size-5" />
-          {!compact && (url || device.last_sent_at ? 'Preview unavailable' : 'No image yet')}
-        </div>
-      )}
+      </div>
     </div>
   )
 }

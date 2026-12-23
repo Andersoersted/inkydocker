@@ -19,6 +19,9 @@ export function cadence(minutes: number) {
   return minutes % 60 ? minutes + ' min' : minutes === 60 ? '1 hour' : minutes / 60 + ' hours'
 }
 
+/** Reads naturally after “every”: “every hour”, “every 3 hours”. */
+export const interval = (minutes: number) => minutes === 60 ? 'hour' : cadence(minutes)
+
 export type Edit = { date: string; plan?: DayPlan } & (
   | { kind: 'slot'; slot: PlanSlot; index: number; replace?: boolean }
   | { kind: 'repeat' | 'restore' }
@@ -29,7 +32,7 @@ const choice = 'flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded
 
 export function PlanEditor({ edit, device, now, zone, onClose, onSaved, onAdvanced }: {
   onAdvanced?: (start: string) => void
-  edit: Edit; device: Device; now: string; zone: string; onClose: () => void; onSaved: (repeated?: boolean) => void
+  edit: Edit; device: Device; now: string; zone: string; onClose: () => void; onSaved: (repeated?: boolean, start?: string) => void
 }) {
   const { date, plan } = edit
   const [slot, setSlot] = useState(edit.kind === 'slot' ? edit.slot : null)
@@ -123,7 +126,7 @@ export function PlanEditor({ edit, device, now, zone, onClose, onSaved, onAdvanc
         date, previous: plan?.id ?? null, restore: edit.kind === 'restore',
         slots: next, weekdays: repeating ? days : [],
       })
-      onSaved(repeating)
+      onSaved(repeating, remove ? undefined : slot?.start)
     } catch (e) {
       setError((e as Error).message)
       setPending(false)
@@ -190,7 +193,7 @@ export function PlanEditor({ edit, device, now, zone, onClose, onSaved, onAdvanc
               }}>
               <option value="">Once at start</option>
               {[...new Set([15, 30, 60, 120, 180, 240, 360, 480, 720, 1440, ...(slot.minutes ? [slot.minutes] : [])])]
-                .sort((a, b) => a - b).map(n => <option key={n} value={n}>Every {cadence(n)}</option>)}
+                .sort((a, b) => a - b).map(n => <option key={n} value={n}>Every {interval(n)}</option>)}
               <option value="custom">Custom…</option>
             </select>
           </label>
@@ -228,7 +231,7 @@ export function PlanEditor({ edit, device, now, zone, onClose, onSaved, onAdvanc
         <div className="space-y-2">{slots.map(x => <div key={x.start} className="flex items-baseline gap-3 text-sm">
           <span className="tabular-nums text-stone-500">{x.start}</span>
           <span className="truncate">{x.title}</span>
-          {x.minutes && <span className="ml-auto shrink-0 text-xs text-stone-500">Every {cadence(x.minutes)}</span>}
+          {x.minutes && <span className="ml-auto shrink-0 text-xs text-stone-500">Every {interval(x.minutes)}</span>}
         </div>)}</div>
         <fieldset>
           <legend className="mb-2 text-sm font-medium">{clearing ? 'Clear on' : 'Repeat on'}</legend>
@@ -250,7 +253,7 @@ export function PlanEditor({ edit, device, now, zone, onClose, onSaved, onAdvanc
       <div className="flex flex-wrap items-center justify-end gap-3 text-sm font-medium">
         {edit.kind === 'slot' && !adding && !edit.replace && <button type="button" className="mr-auto min-h-11 text-red-700" disabled={pending} onClick={() => save(true)}>Remove</button>}
         <button type="button" className="min-h-11 px-1 text-stone-600" disabled={pending} onClick={onClose}>Cancel</button>
-        <button className="min-h-11 rounded-xl bg-action px-4 text-on-action hover:bg-action-hover disabled:opacity-50" disabled={pending || missingSource || ((edit.kind === 'repeat' || repeatWeekly) && !days.length)}>{action}</button>
+        <button className="min-h-11 rounded-full bg-action px-4 text-on-action hover:bg-action-hover disabled:opacity-50" disabled={pending || missingSource || ((edit.kind === 'repeat' || repeatWeekly) && !days.length)}>{action}</button>
       </div>
     </form>
   </Dialog>

@@ -47,7 +47,7 @@ When **Your display is ready** appears, choose **Manage display**.
 1. Open **Library** and upload or choose a photo. Select your new display.
 2. Adjust the crop and send it. The hub crops the original before reducing it to the panel resolution. The hub offers the photo immediately over the live connection. Allow time for the physical refresh. The screen may flash several times.
 3. Check **Displays → Manage → Send history**. Look for **Displayed** after the Pi confirms the refresh. Compare orientation, framing and colours with the actual panel. A scheduled repeat should show **Unchanged** without flashing the panel.
-4. To rotate an album for one day, open the album in Library and choose **Rotate album**. For a repeating rule, open **Schedule → Advanced schedules → New Schedule → Photo Rotation**. Choose photos or a subscribed Immich album, a time window and the interval. Outside planned blocks the display keeps its last image.
+4. To rotate an album for one day, open the album in Library and choose **Rotate whole album**. To show single photos instead, tick them and choose **Schedule these**. For a repeating rule, open **Schedule → Advanced schedules → New Schedule → Photo Rotation**. Choose photos or a subscribed Immich album, a time window and the interval. Outside planned blocks the display keeps its last image.
 
 ## Where to see status and make changes
 
