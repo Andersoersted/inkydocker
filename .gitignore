@@ -14,8 +14,10 @@ images/
 *.sqlite
 *.db
 
-# Node
+# Node / Bun
 node_modules/
+frontend/dist/
+*.tsbuildinfo
 
 # OS / Editor
 .DS_Store

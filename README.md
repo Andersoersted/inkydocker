@@ -137,7 +137,7 @@ python3 -m venv .venv
 .venv/bin/pytest -v
 ```
 
-Run `cargo test --locked --manifest-path gateway/Cargo.toml` and `cd frontend && npm ci && npm run build` for the gateway and UI. The [browser fixture](tests/browser/library.py) exercises a 5,000-photo library with simulated hardware. See the [release checks](docs/TESTING.md) for the architecture matrix and hardware tests.
+Run `cargo test --locked --manifest-path gateway/Cargo.toml` and `cd frontend && bun install --frozen-lockfile && bun run build` for the gateway and UI. The [browser fixture](tests/browser/library.py) exercises a 5,000-photo library with simulated hardware. See the [release checks](docs/TESTING.md) for the architecture matrix and hardware tests.
 
 ### Refresh runtime dependencies
 
