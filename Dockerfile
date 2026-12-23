@@ -1,14 +1,14 @@
 # syntax=docker/dockerfile:1
 
 # Manifest-list digests cover both ARM64 and amd64.
-FROM --platform=$BUILDPLATFORM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS frontend-builder
+FROM --platform=$BUILDPLATFORM oven/bun:1-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d AS frontend-builder
 WORKDIR /frontend
-COPY frontend/package*.json ./
-RUN npm ci --no-fund --no-audit
+COPY frontend/package.json frontend/bun.lock ./
+RUN bun install --frozen-lockfile
 COPY frontend/ ./
-RUN npm run build
+RUN bun run build
 
-FROM python:3.14-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS python-builder
+FROM python:3.14-slim-trixie@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76 AS python-builder
 WORKDIR /build
 # Copy only the interpreter, standard library and additional runtime libraries.
 # Preserve Debian's package metadata and licences in the final image for scans.
@@ -46,7 +46,7 @@ RUN set -eu; set -- -r requirements-base.lock; \
       --no-compile --only-binary=:all: --require-hashes "$@"; \
     rm -rf "$site/bin"
 
-FROM --platform=$BUILDPLATFORM rust:1.100-slim@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS compiler
+FROM --platform=$BUILDPLATFORM rust:1.100-slim@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS compiler
 ARG TARGETARCH
 ARG BUILDARCH
 RUN if [ "$BUILDARCH" != "$TARGETARCH" ]; then \

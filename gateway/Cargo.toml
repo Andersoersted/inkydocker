@@ -22,3 +22,8 @@ tower-http = { version = "0.6", features = ["compression-br", "compression-gzip"
 
 [dev-dependencies]
 tokio-tungstenite = "0.30"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
