@@ -107,5 +107,67 @@ def test_private_screenshot_token_and_failed_refresh_preserves_image(tmp_path, m
     capture_webpage_screenshot("https://example.com", "http://browserless:3000", str(screenshot))
     with pytest.raises(WebpageCaptureError):
         capture_webpage_screenshot("https://example.com", "https://other.invalid", str(screenshot))
-    assert params_seen == [{"token": "local-renderer"}, {}]
+    assert params_seen == [{"blockAds": "true", "token": "local-renderer"}, {"blockAds": "true"}]
     assert screenshot.read_bytes() == original
+
+
+def test_webpage_capture_uses_autoconsent_function_and_falls_back_to_screenshot(tmp_path, monkeypatch):
+    import httpx
+    from backend.services.providers.webpage import (
+        capture_webpage_screenshot,
+        has_autoconsent_bundle,
+    )
+
+    assert has_autoconsent_bundle() is True
+    screenshot = tmp_path / "dmi.jpg"
+    jpeg_bytes = make_image_bytes().getvalue()
+    calls = []
+
+    def fake_post_primary(self, url, params, json):
+        calls.append((url, params, json))
+        return httpx.Response(
+            200,
+            headers={"content-type": "image/jpeg"},
+            request=httpx.Request("POST", url),
+            content=jpeg_bytes,
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", fake_post_primary)
+    capture_webpage_screenshot(
+        "https://www.dmi.dk/lokation/show/DK/2618425/København/",
+        "http://browserless:3000",
+        str(screenshot),
+    )
+    assert len(calls) == 1
+    assert calls[0][0] == "http://browserless:3000/function"
+    assert calls[0][1]["blockAds"] == "true"
+    assert calls[0][2]["context"]["url"] == "https://www.dmi.dk/lokation/show/DK/2618425/København/"
+    assert len(calls[0][2]["context"]["autoconsentGzipB64"]) > 100_000
+    assert screenshot.read_bytes() == jpeg_bytes
+
+    # If /function is disabled (404) and /screenshot rejects blockAds (400),
+    # capture cleanly falls back to /screenshot without blockAds.
+    calls.clear()
+
+    def fake_post_fallback(self, url, params, json):
+        calls.append((url, dict(params), json))
+        if url.endswith("/function"):
+            return httpx.Response(404, request=httpx.Request("POST", url), content=b"Not Found")
+        if "blockAds" in params:
+            return httpx.Response(400, request=httpx.Request("POST", url), content=b"Bad Request")
+        return httpx.Response(
+            200,
+            headers={"content-type": "image/jpeg"},
+            request=httpx.Request("POST", url),
+            content=jpeg_bytes,
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", fake_post_fallback)
+    capture_webpage_screenshot("https://www.dmi.dk/", "http://browserless:3000", str(screenshot))
+    assert [c[0] for c in calls] == [
+        "http://browserless:3000/function",
+        "http://browserless:3000/screenshot",
+        "http://browserless:3000/screenshot",
+    ]
+    assert "blockAds" not in calls[-1][1]
+    assert calls[-1][2]["addScriptTag"] and calls[-1][2]["addStyleTag"]

@@ -97,9 +97,10 @@ COPY --from=gateway-builder /inky-gateway /usr/local/bin/inky-gateway
 WORKDIR /app
 COPY --from=frontend-builder /frontend/dist /app/frontend/dist
 COPY backend /app/backend
+COPY --from=frontend-builder /frontend/node_modules/@duckduckgo/autoconsent/dist/autoconsent.standalone.js /app/backend/services/providers/assets/autoconsent.standalone.js
 COPY wsgi.py gunicorn_config.py entrypoint.py /app/
 USER 65532:65532
-RUN ["python", "-c", "import os,sqlite3,ssl,gunicorn,paramiko,pillow_heif; from PIL import features,ImageFont; from backend.services.pi_setup import verify_release; verify_release(); assert sqlite3.sqlite_version=='3.55.0' and features.check('libjpeg_turbo'); ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',14); os.environ['INSTALL_AI']!='true' or __import__('onnxruntime')"]
+RUN ["python", "-c", "import os,sqlite3,ssl,gunicorn,paramiko,pillow_heif; from PIL import features,ImageFont; from backend.services.pi_setup import verify_release; from backend.services.providers.webpage import has_autoconsent_bundle; verify_release(); assert has_autoconsent_bundle(); assert sqlite3.sqlite_version=='3.55.0' and features.check('libjpeg_turbo'); ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',14); os.environ['INSTALL_AI']!='true' or __import__('onnxruntime')"]
 EXPOSE 5001
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
     CMD ["python", "-c", "import http.client; c=http.client.HTTPConnection('127.0.0.1',5001,timeout=5); c.request('GET','/health'); raise SystemExit(c.getresponse().status!=200)"]

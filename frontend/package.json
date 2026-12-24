@@ -17,6 +17,7 @@
     "react-easy-crop": "^6.2.5"
   },
   "devDependencies": {
+    "@duckduckgo/autoconsent": "^19.6.0",
     "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
