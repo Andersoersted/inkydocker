@@ -48,3 +48,4 @@ class Config:
 
     IMMICH_URL = os.environ.get("IMMICH_URL", "")
     IMMICH_API_KEY = os.environ.get("IMMICH_API_KEY", "")
+    AUTH_REQUIRED = os.environ.get("INKY_DISABLE_AUTH", "false").lower() != "true"

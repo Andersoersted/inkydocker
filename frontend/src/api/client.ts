@@ -1,3 +1,10 @@
+export interface AuthStatus {
+  auth_mode: 'session' | 'basic' | 'disabled'
+  setup_required: boolean
+  authenticated: boolean
+  username: string | null
+}
+
 export interface LastSentPreview {
   id: number
   title: string
@@ -269,9 +276,18 @@ export interface SendHistoryRow {
   delivery_id: string | null
 }
 
+let unauthorizedHandler: (() => void) | null = null
+
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init)
   const data = await res.json().catch(() => ({}))
+  if (res.status === 401 && !url.startsWith('/api/v1/auth/')) {
+    unauthorizedHandler?.()
+  }
   if (!res.ok) {
     throw new Error(data.error || data.message || `Request failed (${res.status})`)
   }
@@ -279,6 +295,33 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  // Auth
+  authStatus: () => request<AuthStatus>('/api/v1/auth/status'),
+  authSetup: (payload: { username: string; password: string }) =>
+    request<AuthStatus>('/api/v1/auth/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  authLogin: (payload: { username: string; password: string }) =>
+    request<AuthStatus>('/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  authLogout: (everywhere = false) =>
+    request<{ authenticated: boolean }>('/api/v1/auth/logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ everywhere }),
+    }),
+  updateAccount: (payload: { current_password: string; username?: string; new_password?: string }) =>
+    request<AuthStatus>('/api/v1/auth/account', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
   // Devices & Nodes
   listDevices: () => request<{ devices: Device[] }>('/api/v1/devices'),
   piDefaults: () => request<{ hub_url: string; version: string }>('/api/v1/pi/defaults'),

@@ -336,7 +336,7 @@ async fn dashboard_forwards_only_small_known_invalidation_events() {
     assert!(!resp.headers().contains_key("content-encoding"));
     let mut stream = resp.bytes_stream();
     let (send, recv) = UnixDatagram::pair().unwrap();
-    tokio::spawn(notifications(recv, f.changes.clone()));
+    tokio::spawn(notifications(recv, f.changes.clone(), None));
     send.send(br#"{"topic":"unknown"}"#).await.unwrap();
     send.send(br#"{"topic":"devices","device_id":7,"private":"ignored"}"#)
         .await
@@ -597,6 +597,173 @@ async fn direct_rust_static_spa_and_thumbnail_serving_with_fallback() {
         .await
         .unwrap();
     assert_eq!(device_post.status(), StatusCode::NOT_FOUND);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn session_cookie_auth_protects_api_events_media_and_rate_limits_login() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use std::sync::atomic::AtomicU64;
+
+    let base = std::env::temp_dir().join(format!("inky-session-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let frontend = base.join("dist");
+    let media = base.join("images");
+    let thumbs = media.join("thumbnails");
+    std::fs::create_dir_all(&frontend).unwrap();
+    std::fs::create_dir_all(&thumbs).unwrap();
+    std::fs::write(frontend.join("index.html"), "<!doctype html><html>Login SPA</html>").unwrap();
+    std::fs::write(media.join("photo.jpg"), b"secret-photo").unwrap();
+    std::fs::write(thumbs.join("photo.webp"), b"secret-thumb").unwrap();
+
+    let secret_hex = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+    let secret_bytes: Vec<u8> = (0..secret_hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&secret_hex[i..i + 2], 16).unwrap())
+        .collect();
+    let token_version = Arc::new(AtomicU64::new(1));
+    let tv_clone = token_version.clone();
+
+    let sock = base.join("backend.sock");
+    let backend = Router::new()
+        .route(
+            "/api/v1/auth/internal/config",
+            get({
+                let tv = tv_clone.clone();
+                move |headers: HeaderMap| {
+                    let tv = tv.clone();
+                    async move {
+                        if headers.get("x-inky-internal").and_then(|v| v.to_str().ok())
+                            != Some("test-private")
+                        {
+                            return StatusCode::NOT_FOUND.into_response();
+                        }
+                        axum::Json(json!({
+                            "configured": true,
+                            "session_secret": secret_hex,
+                            "token_version": tv.load(Ordering::SeqCst),
+                        }))
+                        .into_response()
+                    }
+                }
+            }),
+        )
+        .route("/api/v1/auth/status", get(|| async { axum::Json(json!({"authenticated": false})) }))
+        .route("/api/v1/auth/login", post(|| async { StatusCode::UNAUTHORIZED }))
+        .route("/api/v1/devices", get(|| async { axum::Json(json!({"devices": []})) }))
+        .route("/health", get(|| async { axum::Json(json!({"status": "ok"})) }));
+
+    let uds = UnixListener::bind(&sock).unwrap();
+    tokio::spawn(axum::serve(uds, backend).into_future());
+
+    let mut hub = Hub::new(sock.clone(), HeaderValue::from_static("test-private")).unwrap();
+    hub.enable_session_auth();
+    hub.statics = static_files::StaticRoots::from_dirs(
+        Some(frontend.clone()),
+        Some(media.clone()),
+        Some(thumbs.clone()),
+    );
+    let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", tcp.local_addr().unwrap());
+    tokio::spawn(axum::serve(tcp, hub.router().into_make_service_with_connect_info::<SocketAddr>()).into_future());
+
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    // SPA shell, health, and /api/v1/auth/status are accessible without a session cookie.
+    let root = client.get(format!("{url}/")).send().await.unwrap();
+    assert_eq!(root.status(), StatusCode::OK);
+    let health = client.get(format!("{url}/health")).send().await.unwrap();
+    assert_eq!(health.status(), StatusCode::OK);
+    let status = client.get(format!("{url}/api/v1/auth/status")).send().await.unwrap();
+    assert_eq!(status.status(), StatusCode::OK);
+
+    // Internal auth config is blocked externally even with an X-Inky-Internal header.
+    let internal_unauth = client
+        .get(format!("{url}/api/v1/auth/internal/config"))
+        .header("x-inky-internal", "test-private")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(internal_unauth.status(), StatusCode::UNAUTHORIZED);
+
+    // Protected API, SSE events, media, and thumbnails reject unauthenticated requests without Basic popup.
+    for path in ["/api/v1/devices", "/api/v1/events", "/media/photo.jpg", "/thumbnails/photo.jpg"] {
+        let resp = client.get(format!("{url}{path}")).send().await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "expected 401 for {path}");
+        assert!(!resp.headers().contains_key("www-authenticate"));
+    }
+
+    // Valid signed session cookie grants access to API, SSE, media, and thumbnails.
+    let expires = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 3600;
+    let payload = format!("1.{expires}");
+    let sig = URL_SAFE_NO_PAD.encode(dashboard::hmac_sha256(&secret_bytes, payload.as_bytes()));
+    let cookie = format!("inky_session={payload}.{sig}");
+
+    for path in ["/api/v1/devices", "/api/v1/events", "/media/photo.jpg", "/thumbnails/photo.jpg"] {
+        let resp = client
+            .get(format!("{url}{path}"))
+            .header("cookie", &cookie)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "expected 200 for {path}");
+    }
+
+    // Even with a valid session cookie, internal auth config is never proxied externally.
+    let internal_authed = client
+        .get(format!("{url}/api/v1/auth/internal/config"))
+        .header("cookie", &cookie)
+        .header("x-inky-internal", "test-private")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(internal_authed.status(), StatusCode::NOT_FOUND);
+
+    // Bumping token_version invalidates older cookies after cache refresh/invalidation.
+    token_version.store(2, Ordering::SeqCst);
+    let payload_v2 = format!("2.{expires}");
+    let sig_v2 = URL_SAFE_NO_PAD.encode(dashboard::hmac_sha256(&secret_bytes, payload_v2.as_bytes()));
+    let cookie_v2 = format!("inky_session={payload_v2}.{sig_v2}");
+    // New v2 cookie triggers single force-refresh and succeeds immediately.
+    let resp_v2 = client
+        .get(format!("{url}/api/v1/devices"))
+        .header("cookie", &cookie_v2)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp_v2.status(), StatusCode::OK);
+    // Old v1 cookie is now rejected.
+    let resp_v1 = client
+        .get(format!("{url}/api/v1/devices"))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp_v1.status(), StatusCode::UNAUTHORIZED);
+
+    // Repeated failed /api/v1/auth/login attempts trigger 429 rate limiting.
+    for _ in 0..10 {
+        let resp = client
+            .post(format!("{url}/api/v1/auth/login"))
+            .json(&json!({"username": "owner", "password": "wrong"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+    let limited = client
+        .post(format!("{url}/api/v1/auth/login"))
+        .json(&json!({"username": "owner", "password": "wrong"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(limited.headers().contains_key("retry-after"));
 
     let _ = std::fs::remove_dir_all(&base);
 }

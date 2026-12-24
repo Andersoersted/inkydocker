@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, type ContentItem, type LocalAlbum } from './api/client'
+import {
+  api,
+  setUnauthorizedHandler,
+  type AuthStatus,
+  type ContentItem,
+  type LocalAlbum,
+} from './api/client'
 import { useDashboardEvents } from './api/events'
 import { AddContentModal } from './components/AddContentModal'
+import { AuthGate } from './components/AuthGate'
 import { BrandLogo } from './components/BrandLogo'
 import { CropStudioModal } from './components/CropStudioModal'
 import { Notice, useFeedback } from './components/Feedback'
@@ -17,12 +24,90 @@ export type ScheduleTarget = { item?: ContentItem; album?: LocalAlbum; photos?: 
 
 export default function App() {
   const queryClient = useQueryClient()
-  const live = useDashboardEvents()
+  const authQuery = useQuery({
+    queryKey: ['auth-status'],
+    queryFn: api.authStatus,
+    retry: false,
+    staleTime: 60_000,
+  })
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      queryClient.setQueryData<AuthStatus>(['auth-status'], (prev) => ({
+        auth_mode: prev?.auth_mode ?? 'session',
+        setup_required: false,
+        authenticated: false,
+        username: null,
+      }))
+      queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== 'auth-status' })
+    })
+    return () => setUnauthorizedHandler(null)
+  }, [queryClient])
+
+  function handleAuthChange(next: AuthStatus) {
+    queryClient.setQueryData(['auth-status'], next)
+  }
+
+  function handleSignedOut() {
+    queryClient.setQueryData<AuthStatus>(['auth-status'], {
+      auth_mode: 'session',
+      setup_required: false,
+      authenticated: false,
+      username: null,
+    })
+    queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== 'auth-status' })
+  }
+
+  if (authQuery.isPending) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-stone-50 px-4 text-sm text-stone-500">
+        Loading InkyDocker…
+      </div>
+    )
+  }
+
+  if (authQuery.isError) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-stone-50 px-4">
+        <div className="w-full max-w-md">
+          <Notice error retry={() => authQuery.refetch()}>
+            Could not connect to InkyDocker. {(authQuery.error as Error).message}
+          </Notice>
+        </div>
+      </div>
+    )
+  }
+
+  if (!authQuery.data.authenticated) {
+    return <AuthGate status={authQuery.data} onAuthenticated={handleAuthChange} />
+  }
+
+  return (
+    <AuthenticatedApp
+      auth={authQuery.data}
+      onAuthChange={handleAuthChange}
+      onSignedOut={handleSignedOut}
+    />
+  )
+}
+
+function AuthenticatedApp({
+  auth,
+  onAuthChange,
+  onSignedOut,
+}: {
+  auth: AuthStatus
+  onAuthChange: (next: AuthStatus) => void
+  onSignedOut: () => void
+}) {
+  const queryClient = useQueryClient()
+  const live = useDashboardEvents(true)
   const scheduleFeedback = useFeedback()
   const [page, setPage] = useState<Page>(window.location.hash === '#schedule' ? 'schedule' : 'library')
   const [startAtTop, setStartAtTop] = useState(false)
   const libraryPosition = useRef({ search: '', kind: 'all', favorite: false, album: '', page: 1, scroll: 0 })
   const [selectedDeviceId, setSelectedDeviceId] = useState<number | null>(null)
+  const [signingOut, setSigningOut] = useState(false)
 
   const [showAddModal, setShowAddModal] = useState(false)
   const [cropItem, setCropItem] = useState<ContentItem | null>(null)
@@ -81,6 +166,16 @@ export default function App() {
     for (const topic of topics) void queryClient.invalidateQueries({ queryKey: [topic] })
   }
 
+  async function handleSignOut() {
+    setSigningOut(true)
+    try {
+      await api.authLogout(false)
+    } finally {
+      setSigningOut(false)
+      onSignedOut()
+    }
+  }
+
   const notices = <>
     {devicesQuery.isPending && <p role="status" className="mb-4 text-stone-600">Loading displays…</p>}
     {devicesQuery.isError && <div className="mb-4"><Notice error retry={() => devicesQuery.refetch()}>Could not load displays.</Notice></div>}
@@ -104,6 +199,17 @@ export default function App() {
               <button key={key} type="button" aria-current={page === key ? 'page' : undefined}
                 onClick={() => navigate(key)}>{label}</button>
             ))}
+          {auth.auth_mode === 'session' && (
+            <button
+              type="button"
+              onClick={handleSignOut}
+              disabled={signingOut}
+              title={auth.username ? `Sign out (${auth.username})` : 'Sign out'}
+              aria-label="Sign out"
+            >
+              Sign out
+            </button>
+          )}
         </nav>
       </header>
 
@@ -154,7 +260,14 @@ export default function App() {
               onChooseContent={id => navigate('library', id)}
               onViewSchedule={id => navigate('schedule', id)} />
           )}
-          {page === 'settings' && <SettingsPage aiStatus={aiStatus} />}
+          {page === 'settings' && (
+            <SettingsPage
+              aiStatus={aiStatus}
+              auth={auth}
+              onAuthChange={onAuthChange}
+              onSignedOut={onSignedOut}
+            />
+          )}
         </main>
       </>}
 

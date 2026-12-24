@@ -15,6 +15,10 @@ def generate_pairing_token() -> str:
     return secrets.token_urlsafe(24)
 
 
+def generate_session_secret() -> str:
+    return secrets.token_hex(32)
+
+
 class AppSettings(db.Model):
     __tablename__ = "app_settings"
 
@@ -45,15 +49,36 @@ class AppSettings(db.Model):
     )
     immich_sync_interval_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
 
+    # Built-in dashboard account & session signing
+    auth_username: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, default="")
+    auth_password_hash: Mapped[Optional[str]] = mapped_column(String(256), nullable=True, default="")
+    auth_session_secret: Mapped[Optional[str]] = mapped_column(
+        String(128), nullable=True, default=generate_session_secret
+    )
+    auth_token_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
     @classmethod
     def get_singleton(cls) -> AppSettings:
         settings = db.session.scalars(db.select(cls)).first()
+        changed = False
         if not settings:
-            settings = cls(pairing_token=generate_pairing_token())
+            settings = cls(
+                pairing_token=generate_pairing_token(),
+                auth_session_secret=generate_session_secret(),
+            )
             db.session.add(settings)
-            db.session.commit()
-        elif not settings.pairing_token:
-            settings.pairing_token = generate_pairing_token()
+            changed = True
+        else:
+            if not settings.pairing_token:
+                settings.pairing_token = generate_pairing_token()
+                changed = True
+            if not settings.auth_session_secret:
+                settings.auth_session_secret = generate_session_secret()
+                changed = True
+            if not settings.auth_token_version or settings.auth_token_version < 1:
+                settings.auth_token_version = 1
+                changed = True
+        if changed:
             db.session.commit()
         return settings
 

@@ -85,6 +85,10 @@ def initialize_database() -> None:
             "immich_api_key": "VARCHAR(512) DEFAULT ''",
             "immich_download_quality": "VARCHAR(20) DEFAULT 'original'",
             "immich_sync_interval_minutes": "INTEGER DEFAULT 60",
+            "auth_username": "VARCHAR(64) DEFAULT ''",
+            "auth_password_hash": "VARCHAR(256) DEFAULT ''",
+            "auth_session_secret": "VARCHAR(128) DEFAULT ''",
+            "auth_token_version": "INTEGER DEFAULT 1",
         },
     }
     missing = {}

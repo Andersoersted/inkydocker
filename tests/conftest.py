@@ -28,6 +28,7 @@ def app(tmp_path):
             "AUTO_TAG_ON_UPLOAD": False,
             "START_SCHEDULER": False,
             "START_TAGGER_WORKER": False,
+            "AUTH_REQUIRED": False,
         }
     )
     yield test_app

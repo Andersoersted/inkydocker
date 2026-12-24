@@ -1,18 +1,29 @@
 import { Notice, useFeedback } from '../components/Feedback'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useImmichAlbums } from '../components/ImmichAlbums'
-import { Check, Globe, Images, RefreshCw, Sparkles, Tag } from 'lucide-react'
+import { Check, Globe, Images, Lock, LogOut, RefreshCw, Sparkles, Tag } from 'lucide-react'
 import {
   api,
   type AIModel,
   type AIStatus,
   type AppSettings,
+  type AuthStatus,
   type ImmichRemoteAlbum,
   type ImmichSubscription,
 } from '../api/client'
 
-export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
+export function SettingsPage({
+  aiStatus,
+  auth,
+  onAuthChange,
+  onSignedOut,
+}: {
+  aiStatus?: AIStatus
+  auth?: AuthStatus
+  onAuthChange?: (next: AuthStatus) => void
+  onSignedOut?: () => void
+}) {
   const queryClient = useQueryClient()
   const [models, setModels] = useState<AIModel[]>([])
   const [aiBusy, setAiBusy] = useState(false)
@@ -23,6 +34,18 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
   const feedback = useFeedback()
   const [loadError, setLoadError] = useState('')
   const [saveError, setSaveError] = useState('')
+
+  // Account & login state
+  const [accountUsername, setAccountUsername] = useState(auth?.username ?? '')
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmNewPassword, setConfirmNewPassword] = useState('')
+  const [accountBusy, setAccountBusy] = useState(false)
+  const [accountNotice, setAccountNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+
+  useEffect(() => {
+    setAccountUsername(auth?.username ?? '')
+  }, [auth?.username])
 
   // Immich state
   const [immichApiKey, setImmichApiKey] = useState('')
@@ -263,16 +286,168 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
     }
   }
 
+  async function handleAccountSave(e: FormEvent) {
+    e.preventDefault()
+    setAccountNotice(null)
+    if (!currentPassword) {
+      setAccountNotice({ type: 'error', text: 'Enter your current password to make changes.' })
+      return
+    }
+    if (newPassword && newPassword.length < 8) {
+      setAccountNotice({ type: 'error', text: 'New password must be at least 8 characters.' })
+      return
+    }
+    if (newPassword && newPassword !== confirmNewPassword) {
+      setAccountNotice({ type: 'error', text: 'New passwords do not match.' })
+      return
+    }
+    setAccountBusy(true)
+    try {
+      const next = await api.updateAccount({
+        current_password: currentPassword,
+        username: accountUsername.trim(),
+        new_password: newPassword || undefined,
+      })
+      onAuthChange?.(next)
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmNewPassword('')
+      setAccountNotice({
+        type: 'success',
+        text: 'Login updated. Other browsers have been signed out.',
+      })
+    } catch (err) {
+      setAccountNotice({ type: 'error', text: (err as Error).message })
+    } finally {
+      setAccountBusy(false)
+    }
+  }
+
+  async function handleLogoutAll() {
+    setAccountBusy(true)
+    try {
+      await api.authLogout(true)
+      onSignedOut?.()
+    } catch (err) {
+      setAccountNotice({ type: 'error', text: (err as Error).message })
+    } finally {
+      setAccountBusy(false)
+    }
+  }
+
   return (
-    <form onSubmit={handleSave} className="mx-auto max-w-2xl space-y-6">
+    <div className="mx-auto max-w-2xl space-y-6">
       <div>
         <h1 className="text-4xl leading-tight font-bold">Settings</h1>
         <p className="text-sm text-stone-500">
-          Configure Immich album subscriptions, automatic AI photo tagging, and Browserless webpage capture.
+          Configure dashboard login, Immich album subscriptions, automatic AI photo tagging, and Browserless webpage capture.
         </p>
       </div>
 
       {feedback.toast}
+
+      {auth?.auth_mode === 'session' && (
+        <form onSubmit={handleAccountSave} className="rounded-2xl border border-stone-200 bg-surface p-6">
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Lock className="h-5 w-5 text-action" />
+              <h2 className="text-base font-semibold text-stone-900">Account &amp; Login</h2>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogoutAll}
+              disabled={accountBusy}
+              className="flex items-center gap-1.5 rounded-lg border border-stone-300 bg-surface px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Sign out all devices
+            </button>
+          </div>
+          <p className="mb-4 text-xs text-stone-500">
+            Update the username or password used to sign in to InkyDocker. Changing either signs out other browsers.
+          </p>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="account-username" className="mb-1 block text-xs font-medium text-stone-600">
+                Username
+              </label>
+              <input
+                id="account-username"
+                type="text"
+                required
+                autoComplete="username"
+                value={accountUsername}
+                onChange={(e) => setAccountUsername(e.target.value)}
+                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="account-current-password" className="mb-1 block text-xs font-medium text-stone-600">
+                Current password
+              </label>
+              <input
+                id="account-current-password"
+                type="password"
+                required
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder="Required to confirm changes"
+                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="account-new-password" className="mb-1 block text-xs font-medium text-stone-600">
+                New password (optional)
+              </label>
+              <input
+                id="account-new-password"
+                type="password"
+                minLength={8}
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Leave blank to keep current"
+                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="account-confirm-password" className="mb-1 block text-xs font-medium text-stone-600">
+                Confirm new password
+              </label>
+              <input
+                id="account-confirm-password"
+                type="password"
+                minLength={8}
+                autoComplete="new-password"
+                value={confirmNewPassword}
+                onChange={(e) => setConfirmNewPassword(e.target.value)}
+                placeholder="Re-enter new password"
+                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-action focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {accountNotice && (
+            <div className="mt-4">
+              <Notice error={accountNotice.type === 'error'}>{accountNotice.text}</Notice>
+            </div>
+          )}
+
+          <div className="mt-4 flex justify-end">
+            <button
+              type="submit"
+              disabled={accountBusy}
+              className="rounded-xl bg-action px-4 py-2 text-xs font-medium text-on-action hover:bg-action-hover disabled:opacity-50"
+            >
+              {accountBusy ? 'Updating…' : 'Update login'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      <form onSubmit={handleSave} className="space-y-6">
 
       {/* Immich Photo Sync */}
       <div className="rounded-[1.25rem] bg-surface p-6">
@@ -644,6 +819,7 @@ export function SettingsPage({ aiStatus }: { aiStatus?: AIStatus }) {
           {saving ? 'Saving…' : 'Save Settings'}
         </button>
       </div>
-    </form>
+      </form>
+    </div>
   )
 }

@@ -3,10 +3,14 @@ import { useQueryClient } from '@tanstack/react-query'
 
 // Events are hints, never a source of truth. React Query refetches only active
 // views. On reconnect (or a gateway restart), reconcile any changes we missed.
-export function useDashboardEvents() {
+export function useDashboardEvents(enabled = true) {
   const client = useQueryClient()
   const [live, setLive] = useState(false)
   useEffect(() => {
+    if (!enabled) {
+      setLive(false)
+      return
+    }
     let source: EventSource | undefined
     let retry: number | undefined
     let opened = false
@@ -71,14 +75,14 @@ export function useDashboardEvents() {
       pending.forEach(timer => window.clearTimeout(timer))
       document.removeEventListener('visibilitychange', reconcile)
     }
-  }, [client])
+  }, [client, enabled])
 
   useEffect(() => {
-    if (live) return
+    if (!enabled || live) return
     const timer = setInterval(() => {
       if (!document.hidden) void client.invalidateQueries({ type: 'active' })
     }, 30_000)
     return () => clearInterval(timer)
-  }, [live, client])
+  }, [enabled, live, client])
   return live
 }

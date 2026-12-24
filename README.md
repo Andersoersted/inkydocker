@@ -25,7 +25,7 @@ cp .env.example .env
 DOCKER_DEFAULT_PLATFORM=linux/amd64 docker compose up --build -d
 ```
 
-Open [the dashboard](http://localhost:5001). For access from a Pi, use a reachable HTTPS address. Set both `INKY_DASHBOARD_USER` and `INKY_DASHBOARD_PASSWORD` for the built-in login. Leaving both empty delegates protection to your proxy. On an isolated test LAN only, `INKY_ALLOW_HTTP=true` permits cleartext enrollment. HTTP disables remote maintenance.
+Open [the dashboard](http://localhost:5001). On first launch, InkyDocker prompts you to choose a dashboard username and password directly in the browser (you can change them later under **Settings → Account & Login**). For access from a Pi, use a reachable HTTPS address. You can still set both `INKY_DASHBOARD_USER` and `INKY_DASHBOARD_PASSWORD` to use HTTP Basic Auth instead, or `INKY_DISABLE_AUTH=true` if an external authenticated reverse proxy protects the dashboard. Behind a reverse proxy such as Dokploy/Traefik, set `INKY_TRUST_PROXY=true` so login rate limiting sees real client IPs. On an isolated test LAN only, `INKY_ALLOW_HTTP=true` permits cleartext enrollment. HTTP disables remote maintenance.
 
 The image runs as UID and GID 65532 by default and supports fresh named volumes. Compose uses a read-only root filesystem, a temporary /tmp and writable `./data` and `./images` directories. For the bind mounts, Compose defaults to container UID and GID 0 with all Linux capabilities dropped. If the directories already belong to a different account, set `INKY_UID` and `INKY_GID` in `.env` to that owner. Keep both directories private.
 

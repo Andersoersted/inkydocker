@@ -55,6 +55,7 @@ struct Hub {
     secret: HeaderValue,
     changes: broadcast::Sender<Change>,
     auth: Option<dashboard::Credentials>,
+    session_auth: Option<dashboard::SessionAuth>,
     limiter: security::AuthLimiter,
     statics: static_files::StaticRoots,
     max_body_bytes: usize,
@@ -74,15 +75,24 @@ impl Hub {
             secret,
             changes: broadcast::channel(128).0,
             auth: None,
+            session_auth: None,
             limiter: security::AuthLimiter::new(10, Duration::from_secs(60)),
             statics: static_files::StaticRoots::default(),
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
         })
     }
 
+    fn enable_session_auth(&mut self) {
+        self.session_auth = Some(dashboard::SessionAuth::new(
+            self.backend.clone(),
+            self.secret.clone(),
+        ));
+    }
+
     fn router(self) -> Router {
         let auth_state = dashboard::AuthState {
             credentials: self.auth.clone(),
+            session: self.session_auth.clone(),
             limiter: self.limiter.clone(),
         };
         let max_body = self.max_body_bytes;
@@ -130,16 +140,26 @@ async fn events(State(hub): State<Hub>) -> Response {
     response
 }
 
-async fn notifications(socket: UnixDatagram, changes: broadcast::Sender<Change>) {
+async fn notifications(
+    socket: UnixDatagram,
+    changes: broadcast::Sender<Change>,
+    session_auth: Option<dashboard::SessionAuth>,
+) {
     let mut buf = [0; 1024];
     while let Ok(n) = socket.recv(&mut buf).await {
-        if let Ok(change) = serde_json::from_slice::<Change>(&buf[..n])
-            && matches!(
+        if let Ok(change) = serde_json::from_slice::<Change>(&buf[..n]) {
+            if change.topic == "auth" {
+                if let Some(session) = &session_auth {
+                    session.invalidate().await;
+                }
+                continue;
+            }
+            if matches!(
                 change.topic.as_str(),
                 "devices" | "content" | "schedules" | "immich" | "ai-status" | "all"
-            )
-        {
-            let _ = changes.send(change);
+            ) {
+                let _ = changes.send(change);
+            }
         }
     }
 }
@@ -172,7 +192,10 @@ fn strip_connection_headers(headers: &mut HeaderMap) {
 async fn proxy(State(hub): State<Hub>, request: Request) -> Result<Response, StatusCode> {
     let (mut parts, body) = request.into_parts();
     let path = parts.uri.path_and_query().map_or("/", |s| s.as_str());
-    if !path.starts_with('/') || path.starts_with("/api/v1/pi/internal/") {
+    if !path.starts_with('/')
+        || path.starts_with("/api/v1/pi/internal/")
+        || path.starts_with("/api/v1/auth/internal/")
+    {
         return Err(StatusCode::NOT_FOUND);
     }
     if let Some(response) =
@@ -231,10 +254,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     secret.set_sensitive(true);
     let mut hub = Hub::new(backend.into(), secret)?;
-    hub.auth = dashboard::Credentials::configured(
-        &env::var("INKY_DASHBOARD_USER").unwrap_or_default(),
-        &env::var("INKY_DASHBOARD_PASSWORD").unwrap_or_default(),
-    )?;
+    let basic_user = env::var("INKY_DASHBOARD_USER").unwrap_or_default();
+    let basic_pass = env::var("INKY_DASHBOARD_PASSWORD").unwrap_or_default();
+    let disable_auth = env::var("INKY_DISABLE_AUTH")
+        .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+        .unwrap_or(false);
+    if !disable_auth {
+        match dashboard::Credentials::configured(&basic_user, &basic_pass) {
+            Ok(Some(creds)) => hub.auth = Some(creds),
+            Ok(None) => hub.enable_session_auth(),
+            Err(msg) => {
+                eprintln!(
+                    "Warning: {msg} Falling back to built-in web login."
+                );
+                hub.enable_session_auth();
+            }
+        }
+    }
     hub.statics = static_files::StaticRoots::from_dirs(
         env::var("INKY_FRONTEND_DIR")
             .ok()
@@ -259,7 +295,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind(bind).await?;
     remove_stale_socket(&path)?;
     let events = UnixDatagram::bind(&path)?;
-    tokio::spawn(notifications(events, hub.changes.clone()));
+    tokio::spawn(notifications(
+        events,
+        hub.changes.clone(),
+        hub.session_auth.clone(),
+    ));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     // Closing SSE and WebSocket connections is deliberate on shutdown. Each
     // agent sends its last durable receipt when the container comes back.

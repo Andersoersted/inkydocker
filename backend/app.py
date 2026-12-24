@@ -6,9 +6,9 @@ import logging
 import os
 from typing import Any
 
-from flask import Flask, jsonify, send_from_directory
+from flask import Flask, jsonify, make_response, request, send_from_directory
 
-from backend.api import content_bp, devices_bp, immich_bp, schedules_bp, settings_bp
+from backend.api import auth_bp, content_bp, devices_bp, immich_bp, schedules_bp, settings_bp
 from backend.api.pi import pi_bp
 from backend.api.day_plan import plans_bp
 from backend.config import Config
@@ -16,6 +16,7 @@ from backend.extensions import db
 from backend.schema import initialize_database
 from backend.services import pi_setup
 from backend.services.ai_tagger import BackgroundTaggingQueue
+from backend.services.auth import auth_mode, is_request_authenticated
 from backend.services.scheduler_service import start_scheduler
 
 try:
@@ -51,6 +52,7 @@ def create_app(
 
     db.init_app(app)
 
+    app.register_blueprint(auth_bp)
     app.register_blueprint(devices_bp)
     app.register_blueprint(pi_bp)
     app.register_blueprint(pi_setup.release_bp)
@@ -59,6 +61,31 @@ def create_app(
     app.register_blueprint(plans_bp)
     app.register_blueprint(settings_bp)
     app.register_blueprint(immich_bp)
+
+    _PUBLIC_AUTH_PATHS = frozenset({
+        "/api/v1/auth/status",
+        "/api/v1/auth/setup",
+        "/api/v1/auth/login",
+        "/api/v1/auth/logout",
+    })
+
+    @app.before_request
+    def _enforce_dashboard_session():
+        if auth_mode() != "session":
+            return None
+        path = request.path
+        if (
+            path == "/health"
+            or path in _PUBLIC_AUTH_PATHS
+            or path.startswith(("/device/v1/release/", "/api/v1/pi/internal/", "/api/v1/auth/internal/"))
+            or not path.startswith(("/api/", "/media/", "/thumbnails/"))
+        ):
+            return None
+        if not is_request_authenticated():
+            response = make_response(jsonify({"error": "Authentication required"}), 401)
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        return None
 
     with app.app_context():
         initialize_database()
