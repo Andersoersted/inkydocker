@@ -180,7 +180,7 @@ def create_webpage():
         return jsonify({"error": str(exc)}), 400
 
     settings = AppSettings.get_singleton()
-    filename = f"webpage_{uuid.uuid4().hex[:10]}.jpg"
+    filename = f"webpage_{uuid.uuid4().hex[:10]}.png"
     filepath = os.path.join(current_app.config["MEDIA_FOLDER"], filename)
 
     try:
@@ -220,7 +220,7 @@ def create_widget():
 
     title = (data.get("title") or WIDGET_TYPES[widget_type]["name"]).strip()
     widget_config = data.get("widget_config") or {}
-    filename = f"widget_{widget_type}_{uuid.uuid4().hex[:8]}.jpg"
+    filename = f"widget_{widget_type}_{uuid.uuid4().hex[:8]}.png"
     filepath = os.path.join(current_app.config["MEDIA_FOLDER"], filename)
 
     try:

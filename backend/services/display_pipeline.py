@@ -40,39 +40,103 @@ def get_crop_for_device(content_id: int, device_id: int | None) -> dict | None:
     return crop.to_dict() if crop else None
 
 
-def refresh_content_item(item: ContentItem, target_size: tuple[int, int] = (800, 480)) -> ContentItem:
-    """Refresh a webpage snapshot or re-render a smart widget in place."""
+def _has_manual_crop(crop: dict | None) -> bool:
+    return bool(
+        crop and all(crop.get(k) is not None for k in ("x", "y", "width", "height"))
+    )
+
+
+def _webpage_capture_viewport(
+    target_size: tuple[int, int] | None,
+    *,
+    existing_size: tuple[int, int] | None = None,
+    has_crop: bool = False,
+) -> tuple[int, int, int]:
+    """Choose `(width, height, device_scale_factor)` for a webpage capture.
+
+    When a manual crop box is saved, keep the existing pixel dimensions so Crop Studio
+    coordinates stay aligned. Otherwise match the target display's orientation and
+    aspect ratio at 2x HiDPI for crisp downscaled text.
+    """
+    if has_crop and existing_size and existing_size[0] > 0 and existing_size[1] > 0:
+        ew, eh = existing_size
+        if ew >= 1500 or eh >= 1500:
+            return max(320, round(ew / 2)), max(320, round(eh / 2)), 2
+        return ew, eh, 1
+    if not target_size or target_size[0] <= 0 or target_size[1] <= 0:
+        return 1280, 768, 2
+    tw, th = target_size
+    if th > tw:
+        # Portrait display: use a clean tablet/mobile responsive width so pages lay out vertically.
+        width = 768
+        height = max(640, min(1600, round(width * th / tw)))
+        return width, height, 2
+    width = 1280
+    height = max(480, min(1280, round(width * th / tw)))
+    return width, height, 2
+
+
+def refresh_content_item(
+    item: ContentItem,
+    target_size: tuple[int, int] | None = None,
+    device_id: int | None = None,
+) -> ContentItem:
+    """Refresh a webpage snapshot or re-render a smart widget in place as lossless PNG."""
     media_folder = current_app.config["MEDIA_FOLDER"]
     thumb_folder = current_app.config["THUMBNAIL_FOLDER"]
-    filepath = os.path.join(media_folder, item.filename)
+    old_filename = item.filename
+    stem, ext = os.path.splitext(old_filename)
+    new_filename = f"{stem}.png" if item.kind in ("webpage", "widget") and ext.lower() != ".png" else old_filename
+    filepath = os.path.join(media_folder, new_filename)
 
     if item.kind == "webpage":
         if not item.source_url:
             raise ValueError("Webpage item has no source_url")
+        crop = get_crop_for_device(item.id, device_id)
+        if crop is None and device_id is None:
+            any_crop = db.session.scalars(
+                db.select(CropConfig).filter_by(content_id=item.id)
+            ).first()
+            crop = any_crop.to_dict() if any_crop else None
+        existing = (item.width, item.height) if item.width and item.height else None
+        vp_w, vp_h, vp_scale = _webpage_capture_viewport(
+            target_size, existing_size=existing, has_crop=_has_manual_crop(crop)
+        )
         settings = AppSettings.get_singleton()
         capture_webpage_screenshot(
             url=item.source_url,
             browserless_url=settings.browserless_url or "",
             filepath=filepath,
             token=settings.browserless_token or "",
+            width=vp_w,
+            height=vp_h,
+            device_scale_factor=vp_scale,
         )
     elif item.kind == "widget":
         render_widget(
             widget_type=item.widget_type or "note",
             config=item.widget_config,
             filepath=filepath,
-            size=target_size,
+            size=target_size or (800, 480),
         )
     else:
         return item
 
     with Image.open(filepath) as img:
         item.width, item.height = img.size
+    item.filename = new_filename
     item.file_size = os.path.getsize(filepath)
     item.updated_at = utcnow()
 
-    create_thumbnail(filepath, thumb_path_for(thumb_folder, item.filename))
+    create_thumbnail(filepath, thumb_path_for(thumb_folder, new_filename))
     db.session.commit()
+    if new_filename != old_filename:
+        old_path = os.path.join(media_folder, old_filename)
+        try:
+            if os.path.isfile(old_path):
+                os.remove(old_path)
+        except OSError:
+            pass
     return item
 
 
@@ -129,7 +193,7 @@ def send_content_to_device(
                 if (device.orientation or "").lower() == "portrait"
                 else (dev_w, dev_h)
             )
-            refresh_content_item(item, target_size=target_size)
+            refresh_content_item(item, target_size=target_size, device_id=device.id)
         except Exception as exc:
             current_app.logger.warning("Could not refresh %s before send: %s", item.title, exc)
 

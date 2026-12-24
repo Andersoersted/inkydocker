@@ -61,9 +61,10 @@ class TestImageProcessing:
 
 class TestSmartWidgets:
     def test_render_note_widget(self, tmp_path):
-        out = tmp_path / "note.jpg"
+        out = tmp_path / "note.png"
         render_widget("note", {"headline": "Hello", "body": "E-ink test note"}, str(out), (800, 480))
         with Image.open(out) as img:
+            assert img.format == "PNG"
             assert img.size == (800, 480)
 
     def test_render_weather_widget_mocked(self, tmp_path, monkeypatch):

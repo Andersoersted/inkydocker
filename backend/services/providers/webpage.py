@@ -55,13 +55,13 @@ def has_autoconsent_bundle() -> bool:
 
 
 # Executed inside Browserless's Puppeteer `/function` endpoint.
-# Returns raw JPEG bytes directly (Browserless v2 auto-detects `image/jpeg`).
+# Returns raw lossless PNG bytes directly (Browserless v2 auto-detects `image/png`).
 _PUPPETEER_CAPTURE_FN = r"""
 export default async ({ page, context }) => {
   await page.setViewport({
     width: context.width,
     height: context.height,
-    deviceScaleFactor: 1,
+    deviceScaleFactor: context.deviceScaleFactor || 2,
   });
 
   try {
@@ -276,8 +276,7 @@ export default async ({ page, context }) => {
   } catch {}
 
   return await page.screenshot({
-    type: "jpeg",
-    quality: 92,
+    type: "png",
     fullPage: Boolean(context.fullPage),
   });
 };
@@ -331,19 +330,20 @@ def _request_screenshot_fallback(
     width: int,
     height: int,
     full_page: bool,
+    device_scale_factor: int = 2,
 ) -> httpx.Response:
     """Fall back to Browserless's `/screenshot` endpoint if `/function` is unavailable."""
     endpoint = f"{base}/screenshot"
     payload = {
         "url": url,
         "options": {
-            "type": "jpeg",
-            "quality": 92,
+            "type": "png",
             "fullPage": full_page,
         },
         "viewport": {
             "width": width,
             "height": height,
+            "deviceScaleFactor": device_scale_factor,
         },
         "gotoOptions": {
             "waitUntil": "networkidle2",
@@ -366,11 +366,12 @@ def capture_webpage_screenshot(
     filepath: str,
     token: str = "",
     width: int = 1280,
-    height: int = 900,
+    height: int = 768,
     full_page: bool = False,
+    device_scale_factor: int = 2,
     timeout: float = 90.0,
 ) -> str:
-    """Capture a clean webpage screenshot via Browserless with automatic cookie dismissal."""
+    """Capture a clean lossless webpage screenshot via Browserless with automatic cookie dismissal."""
     try:
         url = validate_external_url(url)
     except ValueError as exc:
@@ -393,6 +394,7 @@ def capture_webpage_screenshot(
     if token:
         params["token"] = token
 
+    scale = max(1, min(3, int(device_scale_factor)))
     function_payload = {
         "code": _PUPPETEER_CAPTURE_FN,
         "context": {
@@ -400,6 +402,7 @@ def capture_webpage_screenshot(
             "width": width,
             "height": height,
             "fullPage": full_page,
+            "deviceScaleFactor": scale,
             "autoconsentGzipB64": _load_autoconsent_gzip_b64(),
         },
     }
@@ -412,7 +415,7 @@ def capture_webpage_screenshot(
                 response.status_code == 200 and "application/json" in content_type
             ):
                 response = _request_screenshot_fallback(
-                    client, base, url, params, width, height, full_page
+                    client, base, url, params, width, height, full_page, scale
                 )
             else:
                 response.raise_for_status()

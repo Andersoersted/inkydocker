@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
+import tempfile
 import textwrap
 import xml.etree.ElementTree as ET
 
@@ -336,7 +338,7 @@ def render_widget(
     filepath: str,
     size: tuple[int, int] = (800, 480),
 ) -> str:
-    """Render a smart widget to a JPEG file at filepath."""
+    """Render a smart widget atomically as lossless PNG (or crisp 4:4:4 JPEG for .jpg paths)."""
     wt = (widget_type or "").strip().lower()
     if wt == "weather":
         img = render_weather_widget(config, size=size)
@@ -347,6 +349,15 @@ def render_widget(
     else:
         raise ValueError(f"Unsupported widget type: {widget_type!r}")
 
-    os.makedirs(os.path.dirname(filepath), exist_ok=True)
-    img.convert("RGB").save(filepath, format="JPEG", quality=94)
+    target = Path(filepath)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    rgb = img.convert("RGB")
+    is_jpeg = target.suffix.lower() in (".jpg", ".jpeg")
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete_on_close=False) as tmp:
+        if is_jpeg:
+            rgb.save(tmp, format="JPEG", quality=96, subsampling=0)
+        else:
+            rgb.save(tmp, format="PNG", optimize=True)
+        tmp.close()
+        os.replace(tmp.name, target)
     return filepath
